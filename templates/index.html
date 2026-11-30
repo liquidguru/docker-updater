@@ -642,6 +642,7 @@
   }
   let sysLogs = {};           // machine id -> lines of its last update run
   let sysFetchedLog = {};     // machine ids whose stored log has been fetched once
+  let sysLogOpen = {};        // machine ids whose last fetch did not yet have the end of the run
 
   // A value for a single-quoted JS string inside a double-quoted onclick attribute. JSON escaping
   // covers backslash, quotes and control characters; the apostrophe is added by hand because HTML
@@ -814,13 +815,16 @@
   async function sysPollLogs() {
     if (!allSystem) return;
     for (const m of allSystem) {
-      if (!m.updating && sysFetchedLog[m.id]) continue;
+      // A run that ends between two polls still has its last lines to give ("✔ finished"), so one
+      // that was last seen running is fetched once more after the machine stops saying "updating".
+      if (!m.updating && !sysLogOpen[m.id] && sysFetchedLog[m.id]) continue;
       // A run that is not in progress is only shown if it was started on this page; after a reload the
       // old output stays out of the way (it can be dismissed, but should not keep coming back).
-      if (!m.updating) { sysFetchedLog[m.id] = true; continue; }
+      if (!m.updating && !sysLogOpen[m.id]) { sysFetchedLog[m.id] = true; continue; }
       try {
         const d = await (await fetch(`/api/sysupdate/${encodeURIComponent(m.id)}/log`)).json();
         sysLogs[m.id] = d.lines || [];
+        sysLogOpen[m.id] = !!d.running;
         sysFetchedLog[m.id] = true;
       } catch (e) {}
     }
@@ -831,6 +835,7 @@
 
   function sysHideLog(id) {
     delete sysLogs[id];
+    delete sysLogOpen[id];
     if (currentTab === 'system') renderSystemPanel();
   }
 
@@ -842,7 +847,7 @@
       await showAlert(d.error || t('alert.sys_busy'));
       return;
     }
-    sysLogs[id] = []; sysFetchedLog[id] = true;
+    sysLogs[id] = []; sysFetchedLog[id] = true; sysLogOpen[id] = true;
     await fetchStatus();
   }
 

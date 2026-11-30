@@ -566,6 +566,68 @@ class CheckBannerTests(unittest.TestCase):
         self.assertEqual(self.o["hostsTab"]["label"], "Check Docker Now")
 
 
+class UpdateLogTests(unittest.TestCase):
+    """The last lines of a run ("✔ finished") arrive between two polls, after the
+    machine has already stopped saying it is updating."""
+
+    def test_the_end_of_a_run_is_always_fetched(self):
+        functions = [_extract(r"  (?:async )?function %s\([^)]*\) \{.*?\n  \}\n" % name)
+                     for name in ("sysPollLogs", "sysHideLog", "sysStart")]
+        script = """
+let allSystem, sysLogs = {}, sysFetchedLog = {}, sysLogOpen = {}, currentTab = 'other';
+let reply, fetched = 0, fail = false;
+const fetch = async (url) => {
+  if (url.endsWith('/upgrade')) return {ok: true};
+  if (fail) throw new Error('offline');
+  fetched++; return {json: async () => reply};
+};
+const renderSystemPanel = () => {}, showAlert = async () => {}, t = k => k;
+const fetchStatus = async () => {};
+%s
+const machine = updating => [{id: 'dock', updating}];
+const out = {};
+(async () => {
+  // a page opened when nothing is running leaves old output alone
+  allSystem = machine(false); reply = {running: false, lines: ['old']};
+  await sysPollLogs(); await sysPollLogs();
+  out.idle = [fetched, sysLogs.dock || null];
+  // seen running, then the machine stops saying so
+  allSystem = machine(true); reply = {running: true, lines: ['man-db']};
+  await sysPollLogs();
+  allSystem = machine(false); reply = {running: false, lines: ['man-db', 'finished']};
+  fail = true; await sysPollLogs(); fail = false;      // a failed read is retried
+  await sysPollLogs();
+  out.ended = sysLogs.dock;
+  const after = fetched; await sysPollLogs();
+  out.stops = fetched - after;
+  // over before the first poll saw it running
+  sysLogs = {}; await sysStart('dock', ['rsync']);
+  reply = {running: false, lines: ['quick', 'finished']};
+  await sysPollLogs();
+  out.quick = sysLogs.dock;
+  // hidden output stays hidden
+  sysHideLog('dock'); await sysPollLogs();
+  out.hidden = sysLogs.dock || null;
+  console.log(JSON.stringify(out));
+})();
+""" % "".join(functions)
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+            f.write(script)
+            path = f.name
+        try:
+            result = subprocess.run(["node", path], capture_output=True, text=True,
+                                    encoding="utf-8", timeout=30)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual(out["idle"], [0, None])
+        self.assertEqual(out["ended"], ["man-db", "finished"])
+        self.assertEqual(out["stops"], 0)
+        self.assertEqual(out["quick"], ["quick", "finished"])
+        self.assertIsNone(out["hidden"])
+
+
 class StatusPollingTests(unittest.TestCase):
     """The page must keep polling after the server answers with an error."""
 

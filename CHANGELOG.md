@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.1.4] — 2026-12-01
+
+### Fixed
+- **The System tab's update output could stop short of the end.** The page stopped reading the output as soon as the run was over, so its last lines, including **✔ finished** or the failure message, were sometimes never shown and the update looked stuck. It now reads the output once more after a run ends, also for an update so quick that it finished before the first read.
+
 ## [2.1.3] — 2026-11-27
 
 ### Fixed
