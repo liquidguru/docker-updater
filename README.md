@@ -80,10 +80,10 @@ A community widget for Homepage ([gethomepage/homepage#7305](https://github.com/
 
 ## Language
 
-The WebUI supports **English** and **简体中文**:
+The WebUI supports **English**, **简体中文** and **Deutsch** (German translation by [@m0nn3](https://github.com/m0nn3)):
 
-- **Auto (default)** follows the browser language (`zh*` → Chinese; all others → English).
-- **Settings → Appearance → Language** switches immediately between Auto, English, and 中文.
+- **Auto (default)** follows the browser language (`zh*` → Chinese; `de*` → German; all others → English).
+- **Settings → Appearance → Language** switches immediately between Auto, English, 中文, and Deutsch.
 - Manual choices persist in the browser and control push-notification wording; Auto synchronizes the effective browser language to the server.
 - Docker log streams, image names, and raw Docker errors remain unchanged.
 

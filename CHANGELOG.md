@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.0] — 2026-12-01
+
+### Added
+- **German translation.** The dashboard and push notifications are now available in German. Pick **Deutsch** under **Settings → Appearance → Language**; on **Auto**, a browser set to German gets it automatically. Translated and contributed by @m0nn3 (#42). Thank you!
+
 ## [2.1.4] — 2026-12-01
 
 ### Fixed
