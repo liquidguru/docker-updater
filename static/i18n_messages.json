@@ -1006,7 +1006,7 @@
     "prune.held_stopped": "Wird vom gestoppten Container {name} verwendet",
     "prune.held_more": "(+{n} weitere)",
     "prune.summary": "{n} können jetzt entfernt werden ({size}) · {held} werden von Backups oder Containern belegt ({heldsize})",
-    "prune.nothing_now": "Derzeit kann nichts entfernt werden – {n} werden von Backups oder Containern ({size}) belegt. Das Image eines Backups kann erst entfernt werden, wenn das Backup abgelaufen ist oder im Tab „Backups“ gelöscht wurde.",
+    "prune.nothing_now": "Derzeit kann nichts entfernt werden – {n} Image(s) mit {size} werden von Backups oder Containern belegt. Das Image eines Backups kann erst entfernt werden, wenn das Backup abgelaufen ist oder im Tab „Backups“ gelöscht wurde.",
     "prune.running_note": "Du kannst diese Seite gefahrlos verlassen – der Bereinigungsvorgang läuft auf dem Server weiter. Das Ergebnis wird hier angezeigt, sobald du zurückkommst.",
     "prune.working_current": "Ein Image mit {size} wird entfernt …",
     "prune.freed_none": "Es wurde nichts entfernt.",
