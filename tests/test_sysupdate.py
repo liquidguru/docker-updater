@@ -56,6 +56,36 @@ class HostScriptTests(unittest.TestCase):
         sim = "Inst tzdata [2026e] (2026f resolute-updates [all])\nConf tzdata (2026f resolute-updates [all])\n"
         self.assertEqual(self.s.parse_simulated_installs(sim), {"tzdata"})
 
+    def test_why_a_package_is_held_back(self):
+        why = self.s.held_reason
+        self.assertEqual(why("linux-generic", set(), {"linux-generic"}), "new_packages")
+        self.assertEqual(why("linux-generic", {"linux-generic"}, {"linux-generic"}), "hold")
+        self.assertEqual(why("libsqlite3-0", set(), set()), "other")   # staged rollouts are in neither
+
+    def test_status_gives_a_reason_only_for_held_packages(self):
+        def fake(cmd, **kw):
+            if cmd[:2] == ["apt", "list"]:
+                out = APT_LIST
+            elif cmd[0] == "apt-mark":
+                out = "python3-oauthlib\n"
+            elif "--with-new-pkgs" in cmd:
+                out = "Inst tzdata [a] (b)\nInst linux-image-generic [a] (b)\n"
+            elif "upgrade" in cmd:
+                out = "Inst tzdata [a] (b)\n"
+            else:
+                out = ""
+            self.assertTrue(cmd[0] != "apt-get" or "-s" in cmd, "status must only simulate")
+            return mock.Mock(stdout=out, returncode=0)
+
+        host = mock.Mock(nodename="myserver", release="7.0.0-44-generic")
+        with mock.patch.object(self.s, "run", fake), \
+                mock.patch.object(self.s.os, "uname", lambda: host, create=True), \
+                mock.patch.object(self.s.os.path, "exists", lambda p: False):
+            pk = {p["name"]: p for p in self.s.status()["packages"]}
+        self.assertNotIn("held_reason", pk["tzdata"])
+        self.assertEqual(pk["linux-image-generic"]["held_reason"], "new_packages")
+        self.assertEqual(pk["python3-oauthlib"]["held_reason"], "hold")
+
     def test_reboot_hint_covers_kernels_not_ordinary_packages(self):
         for name in ("linux-image-generic", "linux-modules-7.0.0-44", "libc6", "systemd", "udev"):
             self.assertTrue(self.s.REBOOT_HINT_RE.match(name), name)

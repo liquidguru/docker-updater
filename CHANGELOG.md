@@ -2,6 +2,15 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.1] — 2026-12-08
+
+### Fixed
+- **The "Held back" note could be wrong.** It said such an update usually unlocks by itself, which is not true for one that needs new packages, as a new kernel does. Each held-back package now says why: it needs new packages (and how to install it), it was put on hold on the machine, or it is most likely a staged rollout.
+- **"None of these updates should need a reboot" could appear above cards marked "May need reboot".** The line now takes held-back packages into account.
+
+### Upgrading
+- To see the reason, install the new `contrib/dock-sysupdate` on each Linux machine: `sudo install -m 755 dock-sysupdate /usr/local/sbin/dock-sysupdate`, then press **Check System Now**. With the old script everything else still works.
+
 ## [2.2.0] — 2026-12-01
 
 ### Added

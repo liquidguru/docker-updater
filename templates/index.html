@@ -666,6 +666,9 @@
     return t(m.runs_here === true ? 'sys.docker_note_here' : 'sys.docker_note');
   }
 
+  // Why apt is holding a package back. A machine whose dock-sysupdate predates this sends no reason.
+  const SYS_HELD_WHY = {new_packages: 'sys.held_why_new', hold: 'sys.held_why_hold', other: 'sys.held_why_other'};
+
   function sysPkgRowHtml(m, p) {
     const name = esc(p.name), idArg = sysArg(m.id), nameArg = sysArg(p.name);
     const badges = [
@@ -678,7 +681,7 @@
       <div class="card-info">
         <div class="card-name">${name}</div>
         <div class="card-meta">${p.from ? esc(p.from) + ' → ' + esc(p.to) : esc(p.to)}</div>
-        ${p.held_back ? `<div class="card-meta sys-held-why">${t('sys.held_why')}</div>` : ''}
+        ${p.held_back ? `<div class="card-meta sys-held-why">${t(SYS_HELD_WHY[p.held_reason] || 'sys.held_why')}</div>` : ''}
         ${(!p.held_back && sysTouchesDocker(m, [p.name])) ? `<div class="card-meta sys-docker-note">⚠️ ${sysDockerNote(m)}</div>` : ''}
       </div>
       <div class="card-actions">${badges}${m.kind !== 'apt'
@@ -700,9 +703,13 @@
     // Before installing: will this need a reboot? A guess by package name (kernels and core libraries);
     // the machine's own answer is the banner below, which appears once something is installed.
     const rebootPkgs = pk.filter(p => p.reboot_hint && !p.held_back).map(p => p.name);
+    // Held-back kernels still wear "May need reboot", so the line above them must not say nothing will.
+    const heldRebootPkgs = pk.filter(p => p.reboot_hint && p.held_back).map(p => p.name);
     const rebootLine = (!ro && m.status === 'online' && pk.length && !info.reboot_required)
       ? (rebootPkgs.length
           ? `<div class="sys-sub" style="margin-bottom:8px;color:var(--orange)">⚠️ ${esc(t('sys.reboot_maybe', {pkgs: rebootPkgs.join(', ')}))}</div>`
+          : heldRebootPkgs.length
+          ? `<div class="sys-sub" style="margin-bottom:8px">${esc(t('sys.reboot_held', {pkgs: heldRebootPkgs.join(', ')}))}</div>`
           : `<div class="sys-sub" style="margin-bottom:8px;color:var(--green)">✓ ${esc(t('sys.reboot_none'))}</div>`)
       : '';
     const banners = [];

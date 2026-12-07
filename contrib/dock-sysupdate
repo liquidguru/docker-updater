@@ -76,6 +76,16 @@ def parse_simulated_installs(text: str) -> set:
     return {m.group("name") for ln in text.splitlines() if (m := _INST_RE.match(ln))}
 
 
+def held_reason(name: str, manual_holds: set, with_new: set) -> str:
+    """Why a plain `apt-get upgrade` leaves this package out. `with_new` is what the same upgrade would
+    install if it were allowed to add new packages; staged (phased) updates are left out of that too."""
+    if name in manual_holds:
+        return "hold"               # someone ran apt-mark hold
+    if name in with_new:
+        return "new_packages"       # typical for a new kernel; does not clear by itself
+    return "other"                  # usually a staged rollout, otherwise a conflict
+
+
 def parse_needrestart(text: str) -> dict:
     """`needrestart -b` -> {kernel_pending: bool, services: [names]}."""
     kernel, services = False, []
@@ -139,6 +149,14 @@ def status() -> dict:
     for p in listed:
         p["held_back"] = p["name"] not in installable
         p["reboot_hint"] = bool(REBOOT_HINT_RE.match(p["name"]))
+    if any(p["held_back"] for p in listed):
+        # Simulations only: nothing is installed here.
+        with_new = parse_simulated_installs(run(
+            ["apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade", "--with-new-pkgs"], timeout=180).stdout)
+        holds = set(run(["apt-mark", "showhold"], timeout=60).stdout.split())
+        for p in listed:
+            if p["held_back"]:
+                p["held_reason"] = held_reason(p["name"], holds, with_new)
     nr = {"kernel_pending": False, "services": []}
     if os.path.exists("/usr/sbin/needrestart"):
         try:

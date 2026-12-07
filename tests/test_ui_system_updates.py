@@ -119,6 +119,13 @@ out.tabs = {
   onEmpty:    tabState([], 'update'),
   onViewing:  tabState([machine({})], 'system'),
 };
+const heldKernel = (reason, extra) => sysMachineHtml(machine({}, {packages: [
+  pkg({name: 'linux-image-generic', reboot_hint: true, held_back: true, held_reason: reason}), ...(extra || [])]}), null);
+out.heldNew = heldKernel('new_packages');
+out.heldHold = heldKernel('hold');
+out.heldOther = heldKernel('other');
+out.heldOldScript = heldKernel(undefined);
+out.heldBeside = heldKernel('new_packages', [pkg({name: 'curl'})]);
 out.docker = sysMachineHtml(machine({}, {packages: [pkg({name: 'docker-ce'}), pkg({name: 'curl'}),
   pkg({name: 'containerd.io', held_back: true})]}), null);
 out.dockerHere = sysMachineHtml(machine({runs_here: true}, {packages: [pkg({name: 'docker-ce'})]}), null);
@@ -201,8 +208,22 @@ class SystemUpdatesUiTests(unittest.TestCase):
     def test_a_held_back_package_says_why_in_plain_view(self):
         html = self.out["pending"]
         self.assertEqual(html.count("Held back by apt."), 1, "only the held package gets the note")
-        self.assertIn("rolling this update out in stages", html)
         self.assertIn("sys-held-why", html)
+
+    def test_the_reason_matches_what_the_machine_reported(self):
+        self.assertIn("sudo apt upgrade", self.out["heldNew"])
+        self.assertIn("will not unlock by itself", self.out["heldNew"])
+        self.assertNotIn("in stages", self.out["heldNew"])
+        self.assertIn("apt-mark hold", self.out["heldHold"])
+        self.assertIn("in stages", self.out["heldOther"])
+        # a machine still running the old script: promise nothing
+        self.assertIn("update the dock-sysupdate script", self.out["heldOldScript"])
+        self.assertNotIn("by itself", self.out["heldOldScript"])
+
+    def test_a_held_back_kernel_is_not_called_reboot_free(self):
+        for key in ("heldNew", "heldBeside", "heldOldScript"):
+            self.assertIn("Held-back updates may need a reboot once installed (linux-image-generic)", self.out[key])
+            self.assertNotIn("None of these updates", self.out[key])
 
     def test_updating_docker_itself_warns_that_docker_restarts(self):
         html = self.out["docker"]

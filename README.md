@@ -453,7 +453,7 @@ It is **off by default, and while it is off there is no trace of it**: nothing i
 
 What you get:
 
-- Each pending package with the version installed and the one on offer, a **Security** badge when it comes from the security archive, a **May need reboot** hint for kernels and core libraries, and a **Held back** badge for anything apt is holding back (those cannot be installed from here).
+- Each pending package with the version installed and the one on offer, a **Security** badge when it comes from the security archive, a **May need reboot** hint for kernels and core libraries, and a **Held back** badge for anything apt is holding back (those cannot be installed from here), with the reason: it needs new packages (usual for a new kernel; run `sudo apt upgrade` on the machine), it was put on hold with `apt-mark hold`, or it is most likely being rolled out in stages.
 - **What's changed** shows a package's changelog before you decide.
 - **Update** per package or **Update all**, with the apt output streamed live. Nothing installs unless you press a button — a machine with unattended upgrades switched on still installs security fixes by itself, and the tab says so.
 - A **Reboot required** banner with the reason, and a **Reboot…** button that asks first and is disabled while an update runs. Services that should be restarted after an update are listed.
