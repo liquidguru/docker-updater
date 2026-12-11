@@ -668,7 +668,7 @@
   }
 
   // Updating these restarts the Docker service, which leaves docker-updater (if it runs on that machine)
-  // holding a Docker socket that no longer exists, until its own container is restarted.
+  // holding a Docker socket that no longer exists, until its own container restarts (it does that itself).
   const SYS_DOCKER_PKG = /^(docker-ce|docker\.io|containerd|containerd\.io|runc)$/;
   function sysTouchesDocker(m, names) {
     // runs_here: true = docker-updater runs on this machine, false = it does not, null = could not tell

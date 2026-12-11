@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.5] — 2026-12-11
+
+### Fixed
+- **Updating Docker left docker-updater cut off until you restarted it.** The update replaces the Docker socket, and the container kept the old one, so the page showed errors or sat on "Updating…". docker-updater now notices, waits for any running job to finish, and exits so Docker starts it again, usually within two minutes. It only does this when its container has a restart policy (`unless-stopped`, `always` or `on-failure`).
+
 ## [2.2.4] — 2026-12-11
 
 ### Fixed

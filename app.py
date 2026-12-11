@@ -73,7 +73,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.2.4"
+APP_VERSION          = "2.2.5"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -5087,6 +5087,124 @@ def _next_check_time() -> str | None:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+# Updating Docker itself replaces the socket file. A container that was given the
+# file (rather than its folder) keeps the old, dead one until it is restarted.
+SOCKET_WATCH_INTERVAL = 15     # seconds between looks at the socket
+SOCKET_WATCH_FAILURES = 4      # dead this many times in a row (about a minute)
+_RESTARTING_POLICIES = ("always", "unless-stopped", "on-failure")
+
+
+def _local_socket_path() -> str | None:
+    """The Unix socket the local Docker is reached through; None if it is TCP etc."""
+    host = os.environ.get("DOCKER_HOST", "").strip()
+    if not host:
+        return "/var/run/docker.sock"
+    if host.startswith("unix://"):
+        return host[len("unix://"):] or "/var/run/docker.sock"
+    return None
+
+
+def _socket_is_dead(path: str) -> bool:
+    """True only if nothing can be listening: refused, or the file is gone. A slow
+    or busy Docker, or any other error, does not count."""
+    family = getattr(socket, "AF_UNIX", None)
+    if family is None:
+        return False
+    s = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        s.settimeout(5)
+        s.connect(path)
+        return False
+    except (ConnectionRefusedError, FileNotFoundError):
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _own_restart_policy() -> str | None:
+    """Our own container's restart policy, or None if it cannot be read."""
+    if not _OWN_CONTAINER_ID:
+        return None
+    try:
+        attrs = docker.from_env(timeout=10).containers.get(_OWN_CONTAINER_ID).attrs
+        return ((attrs.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or "no"
+    except Exception:
+        return None
+
+
+def _job_in_progress() -> bool:
+    """Anything a restart would cut off. A System update counts: it runs over SSH
+    and is usually the very thing that is updating Docker."""
+    with _logs_lock:
+        if _update_running:
+            return True
+    with _sys_lock:
+        if _sys_running:
+            return True
+    with _prune_lock:
+        if any(job.get("status") == "running" for job in _prune_jobs.values()):
+            return True
+    return _check_running or system_check_running()
+
+
+class _SocketWatch:
+    """Decides when a lost Docker socket should be cured by exiting, so that
+    Docker's restart policy starts us again with the new socket."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.policy: str | None = None   # stays None until Docker has answered once
+        self.failures = 0
+        self.said: str | None = None     # last reason logged for not restarting
+
+    def _say(self, message: str) -> None:
+        if message != self.said:
+            self.said = message
+            print(f"[docker-socket] {message}", flush=True)
+
+    def tick(self) -> bool:
+        """One look at the socket. True means: exit now."""
+        if not _socket_is_dead(self.path):
+            self.failures = 0
+            self.said = None
+            self.policy = _own_restart_policy() or self.policy
+            return False
+        # Never reached Docker, or not in a container we can inspect: a restart
+        # is not known to help, and might not be undone.
+        if self.policy is None:
+            return False
+        self.failures += 1
+        if self.failures < SOCKET_WATCH_FAILURES:
+            return False
+        if self.policy not in _RESTARTING_POLICIES:
+            self._say("Lost the connection to Docker. This container has no restart "
+                      "policy, so restart it yourself.")
+            return False
+        if _job_in_progress():
+            self._say("Lost the connection to Docker. Restarting when the running "
+                      "job has finished.")
+            return False
+        return True
+
+
+def watch_docker_socket() -> None:
+    path = _local_socket_path()
+    if not path:
+        return
+    watch = _SocketWatch(path)
+    while True:
+        try:
+            if watch.tick():
+                print("[docker-socket] Lost the connection to Docker (updating Docker "
+                      "does this). Exiting so Docker restarts this container.", flush=True)
+                os._exit(1)
+        except Exception as e:
+            print(f"[docker-socket] check failed: {e}", flush=True)
+        time.sleep(SOCKET_WATCH_INTERVAL)
+
+
 def recover_interrupted_operations() -> None:
     """On startup, reconcile any '<name>_old' containers left behind by an update
     or rollback that was interrupted (e.g. docker-updater itself was restarted
@@ -5281,6 +5399,7 @@ if __name__ == "__main__":
 
     _setup_ssh_config()
     _detect_own_container()
+    threading.Thread(target=watch_docker_socket, daemon=True).start()
 
     print("[recover] Checking for interrupted operations...")
     recover_interrupted_operations()
