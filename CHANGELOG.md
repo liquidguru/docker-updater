@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.4] — 2026-12-11
+
+### Fixed
+- **A German sentence counted the wrong thing.** When no unused image could be removed, it read as if the number counted backups or containers; it counts images. Thanks @m0nn3.
+
 ## [2.2.3] — 2026-12-11
 
 ### Fixed
