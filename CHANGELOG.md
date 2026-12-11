@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.3] — 2026-12-11
+
+### Fixed
+- **Long container names ran into the image name in Recent Updates on a phone.** On narrow screens the image now sits under the name, and the age under running/stopped.
+
 ## [2.2.2] — 2026-12-11
 
 ### Changed
