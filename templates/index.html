@@ -1912,7 +1912,7 @@
         <span class="history-image">${esc(h.image === '?' && runningContainer ? runningContainer.image : h.image)}</span>
         ${runDot}
         <span class="history-time">${timeAgo(h.updated_at)}</span>
-        <button class="btn-ghost btn-sm" style="flex-shrink:0;margin-left:4px" onclick="openHistoryLog('${esc(h.container)}','${esc(h.host_id || 'local')}')">${t('btn.log')}</button>
+        <button class="btn-ghost btn-sm" style="flex-shrink:0;margin-left:4px" onclick="openHistoryLog('${esc(h.container)}','${esc(h.host_id || 'local')}')">${t('btn.history_log')}</button>
       </div>`;
     }).join('');
   }

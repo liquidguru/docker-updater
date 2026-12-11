@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.2] — 2026-12-11
+
+### Changed
+- **The two log buttons now say which is which.** On a container card, **Log** is now **Update log** (what happened when the container was updated or rolled back), and **Logs** is now **Container logs** (what the container itself is printing). The Recent Updates list keeps its short **Log** button.
+
 ## [2.2.1] — 2026-12-08
 
 ### Fixed
