@@ -281,6 +281,8 @@
   .badge-rollback { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:600; padding:2px 8px; border-radius:20px; background:color-mix(in srgb, var(--purple) 12%, transparent); color:var(--purple); border:1px solid color-mix(in srgb, var(--purple) 30%, transparent); }
 
   #checking-banner.visible { display:flex; }
+  #offline-banner { display:none; background:color-mix(in srgb, var(--red) 9%, transparent); border:1px solid color-mix(in srgb, var(--red) 40%, transparent); border-radius:8px; padding:10px 16px; margin-bottom:12px; font-size:13px; }
+  #offline-banner.visible { display:block; }
   #sys-checking-banner { display:none; background:color-mix(in srgb, var(--blue) 8%, transparent); border:1px solid color-mix(in srgb, var(--blue) 20%, transparent); border-radius:8px; padding:10px 16px; margin-bottom:12px; font-size:13px; color:var(--blue); align-items:center; gap:8px; }
   #sys-checking-banner.visible { display:flex; }
   #notify-banner { display:none; background:color-mix(in srgb, var(--green) 8%, transparent); border:1px solid color-mix(in srgb, var(--green) 25%, transparent); border-radius:8px; padding:10px 16px; margin-bottom:12px; font-size:13px; color:var(--green); align-items:center; gap:10px; flex-wrap:wrap; }
@@ -288,8 +290,10 @@
   @media (max-width: 640px) {
     header { padding:12px 14px; }
     .header-row { gap:10px; }
-    .tabs { padding:10px 12px 0; gap:2px; }
-    .tab { padding:6px 10px; font-size:12px; }
+    /* Wrap rather than scroll: a hidden sideways scroll left half the tabs unfindable. */
+    .tabs { padding:10px 12px 8px; gap:4px; flex-wrap:wrap; overflow-x:visible; }
+    .tab { padding:6px 10px; font-size:12px; bottom:0; border-radius:6px; border-bottom:1px solid transparent; }
+    .tab.active { border-bottom-color:var(--border); }
     main { padding:16px 12px 60px; }
     /* Stack the card: info on top, actions on their own row. Side by side the
        badge + Update + Defer + Logs cluster is wider than half a phone screen,
@@ -333,6 +337,7 @@
 </div>
 
 <main>
+  <div id="offline-banner" role="status"></div>
   <div id="checking-banner"><span class="spinner"></span> <span data-i18n="banner.checking">Checking for updates…</span></div>
   <div id="sys-checking-banner"><span class="spinner"></span> <span data-i18n="banner.sys_checking">Checking system updates…</span></div>
 
@@ -367,7 +372,7 @@
 
 <!-- Log modal -->
 <div class="modal-overlay" id="log-modal-overlay" onclick="closeLogModal(event)">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="log-modal-title">
     <div class="modal-header">
       <h3 id="log-modal-title" data-i18n="modal.update_log">Update log</h3>
       <button class="btn-ghost" onclick="closeLogModal()" data-i18n-title="btn.close_dialog" data-i18n-aria-label="btn.close_dialog" aria-label="Close dialog">✕</button>
@@ -382,7 +387,7 @@
 
 <!-- Defer modal -->
 <div class="modal-overlay" id="defer-modal-overlay" onclick="closeDeferModal(event)">
-  <div class="modal" style="width:min(360px,95vw)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="defer-modal-title" style="width:min(360px,95vw)">
     <div class="modal-header">
       <h3 id="defer-modal-title" data-i18n="modal.defer_title">Defer update</h3>
       <button class="btn-ghost" onclick="closeDeferModal()" data-i18n-title="btn.close_dialog" data-i18n-aria-label="btn.close_dialog" aria-label="Close dialog">✕</button>
@@ -402,7 +407,7 @@
 
 <!-- Container logs modal -->
 <div class="modal-overlay" id="ctr-log-overlay" onclick="closeCtrLogs(event)">
-  <div class="modal" style="width:min(800px,95vw)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ctr-log-title" style="width:min(800px,95vw)">
     <div class="modal-header">
       <h3 id="ctr-log-title" data-i18n="modal.ctr_logs">Container Logs</h3>
       <span id="ctr-log-pill" style="font-size:12px;padding:2px 8px;border-radius:12px;border:1px solid currentColor;margin-left:12px;flex-shrink:0"></span>
@@ -419,7 +424,7 @@
 
 <!-- Changelog modal -->
 <div class="modal-overlay" id="changelog-src-overlay" onclick="closeChangelogSrc(event)">
-  <div class="modal" style="width:min(480px,95vw)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="changelog-src-title" style="width:min(480px,95vw)">
     <div class="modal-header">
       <h3 id="changelog-src-title" data-i18n="modal.changelog_src_title">Set changelog source</h3>
       <button class="btn-ghost" onclick="closeChangelogSrc()" data-i18n-title="btn.close_dialog" data-i18n-aria-label="btn.close_dialog" aria-label="Close dialog">✕</button>
@@ -442,7 +447,7 @@
 
 <!-- System package changelog modal -->
 <div class="modal-overlay" id="sys-modal-overlay" onclick="closeSysModal(event)">
-  <div class="modal" style="width:min(760px,95vw)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sys-modal-title" style="width:min(760px,95vw)">
     <div class="modal-header">
       <h3 id="sys-modal-title"></h3>
       <button class="btn-ghost" onclick="closeSysModal()" style="margin-left:auto" data-i18n-title="btn.close_dialog" data-i18n-aria-label="btn.close_dialog" aria-label="Close dialog">✕</button>
@@ -455,7 +460,7 @@
 </div>
 
 <div class="modal-overlay" id="changelog-modal-overlay" onclick="closeChangelogModal(event)">
-  <div class="modal" style="width:min(760px,95vw)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="changelog-modal-title" style="width:min(760px,95vw)">
     <div class="modal-header">
       <h3 id="changelog-modal-title" data-i18n="modal.whats_new">What's new</h3>
       <a id="changelog-github-link" class="changelog-github-link" href="#" target="_blank" rel="noopener" style="display:none"><span data-i18n="modal.view_github">View on GitHub ↗</span></a>
@@ -947,7 +952,7 @@
 
   async function sysRemove(id, name) {
     if (!(await showConfirm(t('confirm.sys_remove', {machine: name})))) return;
-    await fetch(`/api/sysupdate/targets/${encodeURIComponent(id)}`, {method:'DELETE'});
+    if (!(await apiAction(`/api/sysupdate/targets/${encodeURIComponent(id)}`, {method:'DELETE'}))) return;
     fetchStatus();
   }
 
@@ -1645,15 +1650,37 @@
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
 
+  // <offline>
+  let lastStatusAt = null;
+
+  // kind: 'docker' = the server answered but cannot reach Docker; 'app' = no usable answer at all.
+  function showOffline(kind) {
+    const el = document.getElementById('offline-banner');
+    const stale = lastStatusAt
+      ? ' ' + t('banner.offline_stale', {time: lastStatusAt.toLocaleTimeString(uiLocale(), {hour: '2-digit', minute: '2-digit'})})
+      : '';
+    el.textContent = '⚠️ ' + t(kind === 'docker' ? 'banner.offline_docker' : 'banner.offline_app') + stale;
+    el.classList.add('visible');
+  }
+
+  function clearOffline() {
+    lastStatusAt = new Date();
+    document.getElementById('offline-banner').classList.remove('visible');
+  }
+  // </offline>
+
   async function fetchStatus() {
     try {
       const r = await fetch('/api/status');
+      if (r.status === 401) { location.reload(); return; }   // signed out: go to the login page
       const data = await r.json();
       if (data.error) {            // e.g. the server could not reach Docker for a moment: try again, never go quiet
+        showOffline('docker');
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(fetchStatus, 10000);
         return;
       }
+      clearOffline();
       allContainers = data.containers || [];
       allHosts      = data.hosts || [];
       multiHost     = allHosts.length > 1;
@@ -1689,6 +1716,8 @@
                    !!(allSystem && allSystem.some(m => m.updating));
       refreshTimer = setTimeout(fetchStatus, busy ? 2000 : 15000);
     } catch (e) {
+      showOffline('app');
+      clearTimeout(refreshTimer);
       refreshTimer = setTimeout(fetchStatus, 10000);
     }
   }
@@ -1998,11 +2027,32 @@
     if (focusedId)   document.getElementById(focusedId)?.focus();
   }
 
+  // <api-action>
+  // For buttons with nowhere of their own to show an error: the reply, or null after saying why.
+  async function apiAction(url, opts) {
+    let reason = '';
+    try {
+      const r = await fetch(url, opts);
+      const d = await r.json().catch(() => null);
+      if (r.ok && d) return d;
+      reason = (d && d.error) || `HTTP ${r.status}`;
+    } catch (e) {}
+    await showAlert(t('alert.request_failed') + (reason ? '\n\n' + reason : ''));
+    return null;
+  }
+  // </api-action>
+
   async function testHost(hostId, btn) {
     btn.textContent = t('btn.testing'); btn.disabled = true;
-    const r = await fetch(`/api/hosts/${encodeURIComponent(hostId)}/test`, {method:'POST'});
-    const d = await r.json();
-    btn.textContent = t('btn.test'); btn.disabled = false;
+    let d;
+    try {
+      d = await (await fetch(`/api/hosts/${encodeURIComponent(hostId)}/test`, {method:'POST'})).json();
+    } catch (e) {
+      await showAlert(t('alert.request_failed'));
+      return;
+    } finally {
+      btn.textContent = t('btn.test'); btn.disabled = false;
+    }
     const keyNote = d.accepted_key ? ('\n' + t('hosts.key_note')) : '';
     await showAlert(d.ok ? t('hosts.connected', {version: d.version, n: d.containers, keyNote}) : ('❌ ' + (d.error || t('hosts.test_fail'))));
   }
@@ -2014,13 +2064,20 @@
     if (!url) { res.innerHTML = `<div class="test-result error">${t('hosts.url_required')}</div>`; return; }
     res.innerHTML = `<div class="test-result" style="color:var(--muted)">${t('btn.testing')}</div>`;
     // temporarily add + test + remove
-    const addR = await fetch('/api/hosts', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name: name || 'test', url})});
-    const addD = await addR.json();
-    if (!addD.ok) { res.innerHTML = `<div class="test-result error">${esc(addD.error)}</div>`; return; }
-    const testR = await fetch(`/api/hosts/${encodeURIComponent(addD.id)}/test`, {method:'POST'});
-    const testD = await testR.json();
-    await fetch(`/api/hosts/${encodeURIComponent(addD.id)}`, {method:'DELETE'});
+    let addD, testD;
+    try {
+      const addR = await fetch('/api/hosts', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({name: name || 'test', url})});
+      addD = await addR.json();
+      if (!addD.ok) { res.innerHTML = `<div class="test-result error">${esc(addD.error)}</div>`; return; }
+      testD = await (await fetch(`/api/hosts/${encodeURIComponent(addD.id)}/test`, {method:'POST'})).json();
+    } catch (e) {
+      res.innerHTML = `<div class="test-result error">❌ ${t('alert.request_failed')}</div>`;
+      return;
+    } finally {
+      // the temporary entry goes even if the test itself failed
+      if (addD && addD.ok) await fetch(`/api/hosts/${encodeURIComponent(addD.id)}`, {method:'DELETE'}).catch(() => {});
+    }
     if (testD.ok) {
       const keyNote = testD.accepted_key ? ('<br><small>' + t('hosts.key_note') + '</small>') : '';
       res.innerHTML = `<div class="test-result ok">${t('hosts.connected', {version: testD.version, n: testD.containers, keyNote})}</div>`;
@@ -2034,9 +2091,15 @@
     const url  = document.getElementById('add-host-url').value.trim();
     const res  = document.getElementById('add-host-result');
     if (!name || !url) { res.innerHTML = `<div class="test-result error">${t('hosts.name_url_required')}</div>`; return; }
-    const r = await fetch('/api/hosts', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name, url})});
-    const d = await r.json();
+    let d;
+    try {
+      const r = await fetch('/api/hosts', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({name, url})});
+      d = await r.json();
+    } catch (e) {
+      res.innerHTML = `<div class="test-result error">❌ ${t('alert.request_failed')}</div>`;
+      return;
+    }
     if (d.ok) {
       document.getElementById('add-host-name').value = '';
       document.getElementById('add-host-url').value  = '';
@@ -2138,10 +2201,14 @@
   async function triggerCheck() {
     if (currentTab === 'system' && allSystem !== null) {
       sysCheckRunning = true; applyCheckBanners();
-      await fetch('/api/sysupdate/check', {method:'POST'});
+      if (!(await apiAction('/api/sysupdate/check', {method:'POST'}))) {
+        sysCheckRunning = false; applyCheckBanners(); return;
+      }
     } else {
       checkRunning = true; applyCheckBanners();
-      await fetch('/api/check', {method:'POST'});
+      if (!(await apiAction('/api/check', {method:'POST'}))) {
+        checkRunning = false; applyCheckBanners(); return;
+      }
     }
     loadSettings();
     fetchStatus();
@@ -2188,13 +2255,14 @@
   async function submitDefer(days) {
     if (!deferTarget) return;
     const {name, hostId} = deferTarget;
-    await fetch(`/api/defer/${encodeURIComponent(name)}?host=${encodeURIComponent(hostId)}`,
+    const done = await apiAction(`/api/defer/${encodeURIComponent(name)}?host=${encodeURIComponent(hostId)}`,
       {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({days})});
+    if (!done) return;          // the dialog stays open to try again
     closeDeferModal(); fetchStatus();
   }
 
   async function undefer(name, hostId = 'local') {
-    await fetch(`/api/undefer/${encodeURIComponent(name)}?host=${encodeURIComponent(hostId)}`, {method:'POST'});
+    if (!(await apiAction(`/api/undefer/${encodeURIComponent(name)}?host=${encodeURIComponent(hostId)}`, {method:'POST'}))) return;
     loadSettings();
     fetchStatus();
   }
@@ -2560,8 +2628,10 @@
       if (mode === 'auto') {
         delete _settings.ui_language;
         _settings.client_lang = effectiveLang;
+        // Only report the browser's language. Sending ui_language here would erase a
+        // choice made by hand in another browser.
         await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ ui_language: null, client_lang: effectiveLang }) });
+          body: JSON.stringify({ client_lang: effectiveLang }) });
       } else {
         _settings.ui_language = mode;
         await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -2571,6 +2641,52 @@
     fetchStatus();
   }
 
+  // <modal-keys>
+  function openModalOverlay() {
+    return [...document.querySelectorAll('.modal-overlay.open')].filter(o => o.id !== 'app-dialog-overlay').pop() || null;
+  }
+
+  function modalFocusables(o) {
+    return [...o.querySelectorAll('button, a[href], input, select, textarea')]
+      .filter(el => !el.disabled && el.getClientRects().length);
+  }
+
+  function onModalKey(e) {
+    if (document.querySelector('#app-dialog-overlay.open')) return;   // it has its own keys
+    const o = openModalOverlay();
+    if (!o) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      o.querySelector('.modal-header button').click();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const f = modalFocusables(o);
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
+  }
+
+  // Move focus into a dialog when it opens and back where it was when it closes.
+  function watchModal(o) {
+    let open = false, returnTo = null;
+    new MutationObserver(() => {
+      const now = o.classList.contains('open');
+      if (now === open) return;
+      open = now;
+      if (open) {
+        returnTo = document.activeElement;
+        if (!o.contains(returnTo)) modalFocusables(o)[0]?.focus();
+      } else if (returnTo && document.contains(returnTo)) {
+        returnTo.focus();
+      }
+    }).observe(o, {attributes: true, attributeFilter: ['class']});
+  }
+  // </modal-keys>
+
+  document.addEventListener('keydown', onModalKey);
+  document.querySelectorAll('.modal-overlay').forEach(watchModal);
   initApp();
 </script>
 </body>

@@ -659,6 +659,7 @@ const timers = [];
 let refreshTimer = null;
 const setTimeout = (f, ms) => { timers.push(ms); return timers.length; };
 const clearTimeout = () => {};
+const showOffline = () => {}, clearOffline = () => {};
 const fetch = async () => ({ json: async () => ({ error: 'docker unreachable' }) });
 %s
 (async () => { await fetchStatus(); console.log(JSON.stringify(timers)); })();

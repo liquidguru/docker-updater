@@ -2,6 +2,15 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.2.6] — 2026-12-13
+
+### Fixed
+- **The page said nothing when it could not reach Docker.** It now shows a banner saying what cannot be reached and how old the information on screen is, until the connection is back.
+- **Opening the dashboard on another device could erase your language.** A browser set to Auto cleared the language chosen by hand elsewhere, which push notifications use. Picking Auto yourself still clears it.
+- **Half the tabs were off screen on a phone.** They now wrap onto more rows.
+- **Some buttons failed silently.** Check Now, Defer, Un-defer, host Test and Add, and removing a machine now say when a request fails.
+- **Most pop-ups ignored the keyboard.** They now close with Escape, keep Tab inside and return you to where you were.
+
 ## [2.2.5] — 2026-12-11
 
 ### Fixed

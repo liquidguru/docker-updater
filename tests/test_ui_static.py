@@ -158,7 +158,8 @@ console.log(JSON.stringify(out));
         self.assertIn("data-i18n-aria-label", self.index)
 
     def test_auto_language_sync_clears_server_override(self):
-        self.assertGreaterEqual(self.index.count("ui_language: null, client_lang: effectiveLang"), 2)
+        # Picking Auto clears the override. Merely loading the page on Auto must not (test_ui_feedback).
+        self.assertEqual(self.index.count("ui_language: null, client_lang: effectiveLang"), 1)
         self.assertIn("body: JSON.stringify(payload)", self.index)
         self.assertNotIn("body: JSON.stringify(_settings)", self.index)
         self.assertIn("toLocaleString(uiLocale())", self.index)
