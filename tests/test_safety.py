@@ -161,6 +161,7 @@ class RollbackPreflightTests(SafetyTestBase):
     def test_missing_backup_leaves_live_container_running(self):
         d = FakeDocker(self.mod)
         live = d.new("web")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertEqual(live.status, "running")
         self.assertEqual(live.stop_calls, 0, "live container stopped with no backup")
@@ -171,6 +172,7 @@ class RollbackPreflightTests(SafetyTestBase):
         d = FakeDocker(self.mod, missing_images={"sha256:bbb"})
         live = d.new("web")
         d.new("web_old", image_id="sha256:bbb", status="exited")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertEqual(live.status, "running")
         self.assertEqual(live.stop_calls, 0)
@@ -185,6 +187,7 @@ class RollbackCutoverTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         live = d.new("web")
         backup = d.new("web_old", status="exited")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), backup, "backup was not promoted")
         self.assertEqual(backup.status, "running")
@@ -195,6 +198,7 @@ class RollbackCutoverTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         live = d.new("web")
         backup = d.new("web_old", status="exited", start_fails=True)
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), live,
                       "outgoing container must be serving under its own name again")
@@ -215,6 +219,7 @@ class RollbackCutoverTests(SafetyTestBase):
             backup.status = "restarting"
 
         backup.start = start_then_flap
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), live,
                       "a crash-looping backup must not keep the name")
@@ -234,6 +239,7 @@ class RollbackCutoverTests(SafetyTestBase):
             backup.status = "restarting"
 
         backup.start = start_then_flap
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertGreaterEqual(backup.stop_calls, 1,
                                 "failed backup must be stopped before demotion")
@@ -243,6 +249,7 @@ class RollbackCutoverTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web")
         backup = d.new("web_old", status="exited", start_fails=True)
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertEqual(backup.restart_policy, {"Name": "no"})
 
@@ -250,6 +257,7 @@ class RollbackCutoverTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         live = d.new("web")
         d.new("web_old", status="exited", rename_fails=True)
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), live)
         self.assertEqual(live.status, "running",
@@ -259,6 +267,7 @@ class RollbackCutoverTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         live = d.new("web")
         backup = d.new("web_old", status="exited", health="starting")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), backup)
         self.assertFalse(live.removed, "fallback destroyed despite unproven health")
@@ -281,6 +290,8 @@ class RollbackRecoveryTests(SafetyTestBase):
     def test_parked_container_is_restored_when_nothing_serves_the_name(self):
         d = FakeDocker(self.mod)
         parked = d.new("web_rollingback", status="exited")
+        self.state["pending_operations"] = {"web": {"id": parked.id, "park": parked.name,
+                                                    "running": True, "policy": parked.restart_policy}}
         self._recover(d)
         self.assertIs(d.registry.get("web"), parked,
                       "nothing was restored to the service name")
@@ -336,7 +347,7 @@ class UpdateHealthTests(SafetyTestBase):
 
         def _start(_id):
             old.rename("web_old")
-            d.new("web", image_id="sha256:new", status=new_status, health=new_health)
+            d.new("web", image_id="sha256:new", status=new_status, health=new_health).id = _id
 
         d.api.start.side_effect = _start
         return d, old
@@ -455,11 +466,9 @@ class OperationReservationTests(SafetyTestBase):
 
 
 class SelfUpdateBackupReservationTests(SafetyTestBase):
-    """The replacement updater runs its own startup recovery while the helper is
-    still verifying it. With retention off and no rollback entry, that recovery
-    deletes `_old` as an orphan — the very container the helper may need."""
+    """The replacement updater must see the fallback identity before verification."""
 
-    def test_reservation_stops_startup_recovery_deleting_the_fallback(self):
+    def test_reservation_records_the_fallback_before_startup(self):
         d = FakeDocker(self.mod)
         d.new("web", status="running")          # the replacement, already up
         backup = d.new("web_old", status="exited")
@@ -470,10 +479,11 @@ class SelfUpdateBackupReservationTests(SafetyTestBase):
              mock.patch.object(self.mod, "load_state", return_value=self.state), \
              mock.patch.object(self.mod, "save_state",
                                side_effect=lambda s: setattr(self, "state", s)):
-            self.mod._helper_reserve_backup("web", 24, {"Name": "unless-stopped"})
+            self.mod._helper_reserve_backup("web", 24, {"Name": "unless-stopped"}, backup.id)
         self.assertIn("web", self.state.get("rollbacks", {}),
                       "helper should reserve the backup before starting the replacement")
 
+        self.assertEqual(self.state["rollbacks"]["web"]["container_id"], backup.id)
         # Now the replacement boots and runs recovery.
         with mock.patch.object(self.mod.docker, "from_env", return_value=d), \
              mock.patch.object(self.mod, "load_state", return_value=self.state), \
@@ -485,9 +495,8 @@ class SelfUpdateBackupReservationTests(SafetyTestBase):
                          "startup recovery deleted the fallback mid-verification")
         self.assertIn("web_old", d.registry)
 
-    def test_without_a_reservation_the_fallback_is_removed(self):
-        """Confirms the above test is actually exercising the reservation and
-        not passing for some unrelated reason."""
+    def test_unreserved_names_are_not_removed(self):
+
         d = FakeDocker(self.mod)
         d.new("web", status="running")
         backup = d.new("web_old", status="exited")
@@ -498,8 +507,7 @@ class SelfUpdateBackupReservationTests(SafetyTestBase):
              mock.patch.object(self.mod, "save_state"), \
              mock.patch.object(self.mod.time, "sleep"):
             self.mod.recover_interrupted_operations()
-        self.assertTrue(backup.removed,
-                        "unreserved orphan should still be cleaned up (baseline)")
+        self.assertFalse(backup.removed)
 
 
 class SshConfigSetupTests(SafetyTestBase):
@@ -669,14 +677,14 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web")
         old = d.new("web_old", status="exited")
-        drop = self._sweep(d, {"web": {"expires_at": self.PAST, "reason": "retention"}})
+        drop = self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.PAST, "reason": "retention"}})
         self.assertEqual(drop, ["web"])
         self.assertTrue(old.removed)
 
     def test_entry_whose_backup_is_already_gone_is_purged(self):
         d = FakeDocker(self.mod)
         d.new("web")
-        drop = self._sweep(d, {"web": {"expires_at": self.FUTURE}})
+        drop = self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.FUTURE}})
         self.assertEqual(drop, ["web"])
 
     def test_health_hold_is_released_once_the_replacement_is_healthy(self):
@@ -684,7 +692,7 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web", health="healthy")
         old = d.new("web_old", status="exited")
-        drop = self._sweep(d, {"web": {"expires_at": self.FUTURE, "reason": "health"}})
+        drop = self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.FUTURE, "reason": "health"}})
         self.assertEqual(drop, ["web"])
         self.assertTrue(old.removed, "backup kept although the replacement is healthy")
 
@@ -692,7 +700,7 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web", health="starting")
         old = d.new("web_old", status="exited")
-        self.assertEqual(self._sweep(d, {"web": {"expires_at": self.FUTURE, "reason": "health"}}), [])
+        self.assertEqual(self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.FUTURE, "reason": "health"}}), [])
         self.assertFalse(old.removed)
 
     def test_health_hold_survives_an_unhealthy_replacement(self):
@@ -700,7 +708,7 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web", health="unhealthy")
         old = d.new("web_old", status="exited")
-        self.assertEqual(self._sweep(d, {"web": {"expires_at": self.FUTURE, "reason": "health"}}), [])
+        self.assertEqual(self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.FUTURE, "reason": "health"}}), [])
         self.assertFalse(old.removed)
 
     def test_retention_backup_is_never_released_early(self):
@@ -708,7 +716,7 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web", health="healthy")
         old = d.new("web_old", status="exited")
-        self.assertEqual(self._sweep(d, {"web": {"expires_at": self.FUTURE, "reason": "retention"}}), [])
+        self.assertEqual(self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.FUTURE, "reason": "retention"}}), [])
         self.assertFalse(old.removed)
 
     def test_backup_with_an_operation_in_flight_is_left_alone(self):
@@ -717,7 +725,7 @@ class BackupSweepTests(SafetyTestBase):
         d.new("web")
         old = d.new("web_old", status="exited")
         self.mod._update_running.add("web")
-        drop = self._sweep(d, {"web": {"expires_at": self.PAST}})
+        drop = self._sweep(d, {"web": {"container_id": "cid-web_old", "expires_at": self.PAST}})
         self.assertEqual(drop, [])
         self.assertFalse(old.removed)
 
@@ -727,7 +735,7 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(mod)
         d.new("web")
         old = d.new("web_old", status="exited")
-        host_state = {"rollbacks": {"web": {"expires_at": self.PAST}}}
+        host_state = {"rollbacks": {"web": {"container_id": "cid-web_old", "expires_at": self.PAST}}}
         saved = {}
         with mock.patch.object(mod, "load_hosts", return_value=[{"id": "site-b", "url": "ssh://x"}]), \
              mock.patch.object(mod, "load_host_state", side_effect=lambda _h: host_state), \
@@ -744,7 +752,7 @@ class BackupSweepTests(SafetyTestBase):
         d = FakeDocker(mod)
         d.new("web", health="healthy")
         old = d.new("web_old", status="exited")
-        state = {"rollbacks": {"web": {"expires_at": self.FUTURE, "reason": "health"}},
+        state = {"rollbacks": {"web": {"container_id": "cid-web_old", "expires_at": self.FUTURE, "reason": "health"}},
                  "cleanup_images": False}
         with mock.patch.object(mod.docker, "from_env", return_value=d, create=True), \
              mock.patch.object(mod, "load_state", side_effect=lambda: state), \

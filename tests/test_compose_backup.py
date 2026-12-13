@@ -247,6 +247,8 @@ class SelfUpdateHelperTests(SafetyTestBase):
         env = {"DOCKER_UPDATER_SELF_UPDATE_SPEC_B64": base64.b64encode(json.dumps(spec).encode()).decode()}
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(mod, "get_docker_client", return_value=d), \
+             mock.patch.object(mod, "load_state", return_value=self.state), \
+             mock.patch.object(mod, "save_state"), \
              mock.patch.object(mod, "_helper_reserve_backup"), \
              mock.patch.object(mod, "_helper_write_state"), \
              mock.patch.object(mod, "_container_is_up", return_value=(True, True, "healthy")), \
@@ -275,6 +277,7 @@ class RollbackTests(SafetyTestBase):
         d.info = mock.Mock(return_value={"DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]})
         live = d.new("web")
         backup = d.new("web_old", image_id="sha256:bbb", status="exited")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), backup, "the rollback should have gone ahead")
         self.assertEqual(backup.status, "running")
@@ -285,6 +288,7 @@ class RollbackTests(SafetyTestBase):
         d.info = mock.Mock(return_value={"DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]})
         live = d.new("web")
         d.new("web_old", image_id="sha256:bbb", status="exited", start_fails=True)
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertIs(d.registry.get("web"), live)
         self.assertEqual(live.status, "running")
@@ -294,6 +298,7 @@ class RollbackTests(SafetyTestBase):
         d.info = mock.Mock(return_value={"Driver": "overlay2", "DriverStatus": [["Backing Filesystem", "extfs"]]})
         live = d.new("web")
         d.new("web_old", image_id="sha256:bbb", status="exited")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertEqual(live.stop_calls, 0, "the live container must not be touched")
 
@@ -310,6 +315,7 @@ class RollbackTests(SafetyTestBase):
                                                         "ipv6_address": None}})})
         backup.reload = lambda: None
         d.registry["web_old"] = backup
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         return d, backup
 
@@ -334,6 +340,7 @@ class RollbackTests(SafetyTestBase):
         d = FakeDocker(self.mod)
         d.new("web")
         d.new("web_old", status="exited")
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         self.assertNotIn("Compose", "\n".join(self._logs()))
         d.api.connect_container_to_network.assert_not_called()

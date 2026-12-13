@@ -191,6 +191,7 @@ class AfterUpdateTests(SafetyTestBase):
         d.new("web")
         d.new("web_old", status="exited")
         self.state["available"]["web"] = _result(has_update=False)
+        self.state["rollbacks"]["web"] = {"container_id": "cid-web_old"}
         self._run(self.mod.apply_rollback, d, "web", "local", reserved=True)
         entry = self.state["available"]["web"]
         self.assertEqual(entry["unchecked_reason"], "rolled_back")

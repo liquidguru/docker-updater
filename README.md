@@ -114,7 +114,7 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - **Image cleanup** — opt-in toggle to remove the superseded image after a successful update (backup-aware: never removed while a kept backup still references it). Plus a "Show reclaimable images" list in Settings — see every dangling image with its repository name, size, and age, select individual ones or all, and delete on demand. With more than one host configured, a host picker chooses which daemon's images you're looking at, since images are per-host; images still held by a container (most often a rollback backup) are listed with the reason, such as which backup keeps it and until when, and cannot be selected, so "select all" only offers what can really be removed. Deletion runs as a background job that carries on if you leave the page: open Settings again to see its progress, or its result once it has finished (until you dismiss it). Docker is given plenty of time to delete big images, and one that is still being removed is reported as that rather than as a failure
 - **Health-verified updates** — a replacement is polled a few times before the container it replaced is discarded; `restarting` is treated as a crash loop rather than success, and if the image defines a HEALTHCHECK that hasn't passed yet the old container is held as a backup until it does — then removed automatically, even with backup retention off
 - **Safe backups** — backup containers (`{name}_old`) have their restart policy set to `no` automatically, so a host reboot never starts both the live container and its backup simultaneously; the original policy is restored on rollback, and reset again if a rollback has to be undone
-- **Crash-safe** — if docker-updater is restarted mid-update/rollback, it reconciles leftovers on startup and restores any service left down
+- **Startup recovery** — records local updates and rollbacks before stopping the original container. A stopped service alone never triggers a downgrade.
 - **Survives Docker updates** — updating Docker itself replaces the socket docker-updater talks to. After about a minute without it, and once any running job has finished, docker-updater exits so that Docker restarts it with a working connection. This needs a restart policy (`unless-stopped` or `always`), as in the examples below
 - **Helper containers hidden** — the containers docker-updater creates during an operation (`{name}_old` backups and `{name}_rollingback`) are excluded from the update list, registry checks and the dashboard
 - **Multi-arch image** — published for `linux/amd64` and `linux/arm64`, so it runs on x86 servers and ARM boards (Raspberry Pi, etc.)
@@ -544,7 +544,7 @@ What the card shows:
 
 - A **DSM** row when DSM itself has an update waiting, and a row for each package that is out of date. There is no Update, Reboot or changelog button for a NAS — only a note to update in DSM. The server refuses those requests as well.
 - Packages are compared **the way Package Center does it**. Only stable releases count: a beta build is ignored, as Package Center ignores it unless you opt in to the beta channel. Synology's own catalogue and any **third-party package sources** you added (SynoCommunity, for example) are both asked, so those packages are checked too.
-- A package that appears in **no** source DSM can see cannot be checked. The card says how many there are (hover for the names) instead of calling them up to date.
+- A package that appears in **no** source DSM can see cannot be checked. Expand the notice on the card to see the names of these packages.
 - **Check System Now** re-reads the file; it does not make the NAS ask Synology again. That happens when the scheduled task runs. If the file is more than 12 hours old the card warns that the task has stopped.
 - One push notification per new set of updates, the same as for Linux machines.
 
@@ -658,7 +658,7 @@ docker-updater keeps a safety net around every update — at two levels.
 
 ### Automatic rollback on failure (always on)
 
-Before recreating a container, the old one is renamed to `{name}_old`. If the new container fails to start, docker-updater removes it, renames the old one back, and restarts it. A broken update therefore can't take a service offline — the previous version is restored automatically.
+Before stopping a container, docker-updater prepares its replacement settings. If stopping, renaming, recreating or verifying the replacement fails, it tries to restore the original container and its restart policy. A previously verified backup stays available until the update succeeds. If Docker is unreachable or a name changes hands, check the update log for any manual recovery steps.
 
 ### Backup retention for clean-but-broken updates (opt-in)
 
@@ -666,7 +666,7 @@ Sometimes a new image starts up perfectly cleanly, and only later do you discove
 
 For that extra peace of mind, enable **Keep backup after successful update** in the **Settings** tab. When it's on, the previous container is kept (stopped) after a *successful* update for a configurable window (default 24 hours) instead of being removed. If you hit a problem afterwards, open the **Backups** tab and click **Rollback** to instantly restore the previous version — even though the update "succeeded". Finished with a backup early? **Delete backup** removes it and reclaims the disk space.
 
-Backups are self-managing: each entry is verified against its actual `_old` container, and expired or orphaned entries are cleaned up automatically — so the Backups tab always reflects what's really there.
+New backup records include the Docker container ID. Rollback, deletion and expiry require a matching stopped backup. Older Compose copies can be verified by their backup label and record. For older backups without an ID, open **Backups → Review backup**. Compare the displayed image and full ID with Docker before confirming. Confirmation links that specific container to the record and enables rollback and scheduled cleanup. An expired record gets a fresh retention window. An unverified `{name}_old` blocks a new update to that service.
 
 Backup containers have their restart policy set to `no` the moment they are created, so a host reboot never starts both the live container and its backup at the same time (which would cause port conflicts and duplicate processes). The original policy is saved and restored automatically when rolling back.
 
@@ -681,20 +681,13 @@ That matters for any app that migrates its data on first start. Homarr, Sonarr/R
 
 The **Rollback** dialog lists the writable mounts that won't be reverted, so you can see what's at stake before you confirm.
 
-### Crash-safe (startup recovery)
+### Startup recovery
 
-Updates and rollbacks run in a background thread. If docker-updater is restarted *while one is in progress* (a manual restart, a host reboot, even its own self-update), that thread is killed mid-flight — which could otherwise leave a container half-updated or stopped.
+Local updates and rollbacks save the original container ID, running state, restart policy and temporary name before stopping it. After an interruption, docker-updater can restore that same container if the service name is free or still belongs to it. A service that was stopped before the operation stays stopped during recovery.
 
-To guard against this, docker-updater reconciles leftovers on every startup.
+If Docker created a replacement but lost the response, recovery can remove a never-started replacement with the matching operation label after verifying the original ID. For other conflicts, open **Backups → Review recovery**. Check the IDs in Docker before accepting a running replacement or retrying restoration of the original. Review any earlier backup listed under a temporary name separately in Docker. Backups for stopped services stay visible without starting the service. Check remote hosts manually after an interruption.
 
-Leftover `{name}_old` backup containers (from an interrupted **update**):
-
-- **New container is running** → it's kept; the backup is preserved (if retention is on) or cleaned up (if off).
-- **Primary is missing or not running** → the previous version is automatically restored from the backup and started.
-
-Leftover `{name}_rollingback` containers (from an interrupted **rollback**): during a rollback the outgoing container is parked under this name while the backup takes over, so a crash in that window can leave nothing serving the real name. Startup recovery restores the parked container — but only when no container currently holds that name, so it can never fight a container that's already running.
-
-So an interrupted operation self-heals on the next start instead of leaving a service down.
+Self-updates use a helper and a short-lived watcher. The watcher has networking disabled and uses the Docker socket and the helper’s data mount when available. It can restore the parked updater if the helper exits unexpectedly. If Docker itself goes down, check the containers manually. During a self-upgrade, an unverified stopped legacy backup can stay in place while the helper uses a separate backup name. Check the legacy container in Docker before removing it.
 
 ---
 

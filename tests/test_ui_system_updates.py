@@ -64,6 +64,7 @@ out.quotes   = sysMachineHtml(machine({name: "O'Brien\\"; alert(1);//", id: "x'y
 out.nas = sysMachineHtml(machine({kind: 'dsm', name: 'mynas'}, {os: 'DSM 7.3.2-86009 Update 6', kernel: '',
   unattended_upgrades: null, stale: false,
   packages: [pkg({name: 'DSM', from: 'DSM 7.3.2-86009 Update 6', to: '7.3.3'}), pkg({name: 'Git Server', security: true})]}), null);
+out.nasOne = sysMachineHtml(machine({kind: 'dsm'}, {packages: [], unchecked: ['<Test>']}), null);
 out.nasUnchecked = sysMachineHtml(machine({kind: 'dsm'}, {os: 'DSM 7.3.2-86009', kernel: '', stale: false, packages: [], unchecked: ['Vim', 'Mono']}), null);
 out.win = sysMachineHtml(machine({kind: 'windows', name: 'mypc'}, {os: 'Microsoft Windows 11 Pro 10.0.26300.1', kernel: '',
   unattended_upgrades: null, stale: false, reboot_required: false,
@@ -337,9 +338,14 @@ class SystemUpdatesUiTests(unittest.TestCase):
 
     def test_packages_that_cannot_be_checked_are_called_out(self):
         html = self.out["nasUnchecked"]
-        self.assertIn("2 installed packages are not in any package source", html)
-        self.assertIn('title="Vim, Mono"', html)
-        self.assertNotIn("not in any package source", self.out["nasClean"])
+        self.assertIn("2 installed packages", html)
+        self.assertIn("<summary>", html)
+        self.assertIn("<li>Vim</li><li>Mono</li>", html)
+        self.assertNotIn("hover", html)
+        self.assertNotIn("data-packages", self.out["nasClean"])
+        one = self.out["nasOne"]
+        self.assertIn("1 installed package because", one)
+        self.assertIn("<li>&lt;Test&gt;</li>", one)
 
     def test_a_windows_card_is_read_only_and_says_where_to_update(self):
         html = self.out["win"]

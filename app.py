@@ -20,6 +20,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -73,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.2.6"
+APP_VERSION          = "2.3.0"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -266,10 +267,25 @@ def load_state() -> dict:
             "theme": DEFAULT_THEME}
 
 
+def _write_json(path, state):
+    """Readers must see a complete file, including after an interrupted write."""
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False)
+    try:
+        with tmp:
+            json.dump(state, tmp, indent=2, default=str)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except FileNotFoundError:
+            pass
+
+
 def save_state(state: dict) -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
-    with open(STATE_FILE, "w") as f:
-        json.dump(state, f, indent=2, default=str)
+    _write_json(STATE_FILE, state)
 
 
 # ── Host config ───────────────────────────────────────────────────────────────
@@ -307,8 +323,7 @@ def load_host_state(host_id: str) -> dict:
 def save_host_state(host_id: str, state: dict) -> None:
     os.makedirs(HOSTS_STATE_DIR, exist_ok=True)
     path = os.path.join(HOSTS_STATE_DIR, f"{host_id}.json")
-    with open(path, "w") as f:
-        json.dump(state, f, indent=2, default=str)
+    _write_json(path, state)
 
 
 def get_docker_client(url: str | None = None, timeout: int = 300):
@@ -568,6 +583,7 @@ _COMPOSE_LABEL_PREFIX = "com.docker.compose."
 _BACKUP_OF_LABEL = "io.docker-updater.backup-of"
 _BACKUP_NETS_LABEL = "io.docker-updater.networks"
 _BACKUP_TMP_SUFFIX = "_oldtmp"
+_OPERATION_LABEL = "io.docker-updater.operation"
 _BACKUP_TMP_MAX_AGE = datetime.timedelta(hours=2)
 
 
@@ -656,8 +672,200 @@ def _same_image_content(client, image_name: str, image_id: str | None) -> bool:
         return False
 
 
+
+def _verified_backup(container, name, record):
+    """A name alone is never evidence. Older Compose copies have a label only."""
+    if container.status not in ("exited", "created") or not record or record.get("review_id"):
+        return False
+    owner = (container.labels or {}).get(_BACKUP_OF_LABEL)
+    if owner and owner != name:
+        return False
+    saved = record.get("container_id")
+    return container.id == saved if saved else owner == name
+
+
+def _backup_name(name, record):
+    # A self-upgrade from an older release can have an unverified _old.
+    # Keep it untouched and store the new fallback under its own name.
+    saved = (record or {}).get("backup_name")
+    if saved and re.fullmatch(re.escape(name) + r"(?:_[0-9a-f]{16})?_old", saved):
+        return saved
+    return f"{name}_old"
+
+
+def _belongs_to_operation(container, marker):
+    token = marker.get("operation")
+    return bool(token and (container.labels or {}).get(_OPERATION_LABEL) == token)
+
+
+def _operation_marker(name, marker):
+    """Record local cutovers before stop. Never infer an interruption from a suffix."""
+    with _state_lock:
+        state = load_state()
+        pending = state.setdefault("pending_operations", {})
+        if marker is None:
+            pending.pop(name, None)
+        else:
+            if name in pending:
+                raise RuntimeError(f"Interrupted operation for {name} still needs review")
+            pending[name] = marker
+        save_state(state)
+
+
+class _Cutover:
+    """Hold Docker objects by ID through stop, rename, recreate and verification."""
+    def __init__(self, client, name, original, record, emit, *, track=False, rollback=False):
+        self.client, self.name, self.original = client, name, original
+        self.record, self.emit, self.track = record, emit, track
+        self.park = name + "_rollingback" if rollback else _backup_name(name, record)
+        self.operation = secrets.token_hex(16)
+        self.marker = {}
+        self.supervised = False
+        self.previous = None
+        self.rollback = rollback
+        self.policy = original.attrs["HostConfig"].get("RestartPolicy") or {"Name": "no"}
+        self.was_running = original.status in ("running", "restarting")
+        self.stopping = False
+        self.marked = False
+
+    def labels(self, cfg):
+        return {**(cfg.get("Labels") or {}), _OPERATION_LABEL: self.operation}
+
+    def begin(self, *, self_update=False):
+        try:
+            existing = self.client.containers.get(self.park)
+        except docker.errors.NotFound:
+            existing = None
+        if (self_update and existing is not None and existing.status in ("exited", "created")
+                and (existing.labels or {}).get(_BACKUP_OF_LABEL) in (None, self.name)
+                and not (self.record or {}).get("container_id") and not _verified_backup(existing, self.name, self.record)):
+            self.park = f"{self.name}_{self.operation[:16]}_old"
+            self.emit(f"Leaving the legacy backup untouched. Using {self.park} for this update.")
+            existing = None
+        marker = self.marker = {"id": self.original.id, "park": self.park,
+                                "policy": self.policy, "running": self.was_running,
+                                "operation": self.operation, "prior": self.record}
+        if self_update:
+            marker["self_update"] = True
+        if existing is not None:
+            if self.rollback or not _verified_backup(existing, self.name, self.record):
+                # Offer Review backup only when that screen can accept this container.
+                reviewable = (not self.rollback and self.record and not self.record.get("container_id")
+                              and existing.status in ("exited", "created")
+                              and (existing.labels or {}).get(_BACKUP_OF_LABEL) in (None, self.name))
+                advice = ("Open Backups, choose Review backup, then try again." if reviewable
+                          else "Check it in Docker, then rename or remove it and try again.")
+                raise RuntimeError(f"Cannot verify ownership of {self.park}. {advice}")
+            marker.update(previous_id=existing.id, previous_name=f"{self.name}_{secrets.token_hex(8)}_old")
+        if self_update:
+            if self.supervised:
+                _arm_helper_recovery(self.client, self.name, marker)
+        if self.track:
+            _operation_marker(self.name, marker)
+            self.marked = True
+        if existing is not None:
+            self.previous = existing
+            existing.rename(marker["previous_name"])
+        self.stopping = True
+        self.original.stop(timeout=30)
+        self.original.rename(self.park)
+        self.client.api.update_container(self.original.id, restart_policy={"Name": "no"})
+
+    def _free_name(self, created_id):
+        """Handle lost Docker responses without touching a different container."""
+        def replacement():
+            try:
+                current = self.client.containers.get(self.name)
+            except docker.errors.NotFound:
+                return None
+            if current.id != created_id:
+                raise RuntimeError("Replacement identity changed, leaving it untouched")
+            return current
+
+        failed = replacement()
+        if failed is None:
+            return
+        try:
+            failed.stop(timeout=10)
+            failed.remove()
+            return
+        except Exception as exc:
+            # A timeout may mean Docker already removed or stopped the container.
+            failed = replacement()
+            if failed is None:
+                return
+            if failed.status not in ("exited", "created"):
+                raise RuntimeError(f"Cannot free {self.name} ({failed.status}): {exc}") from exc
+            self.emit(f"  Failed replacement could not be removed: {exc}")
+
+        # Prefer the known-good original. Park the stopped copy for manual cleanup.
+        aside = f"{self.name}_failed_{secrets.token_hex(8)}_old"
+        try:
+            self.client.api.update_container(failed.id, restart_policy={"Name": "no"})
+            failed.rename(aside)
+        except Exception as exc:
+            occupant = replacement()
+            if occupant is not None:
+                if self.was_running and occupant.status in ("exited", "created"):
+                    occupant.start()
+                    self.emit("  Restarted the unverified replacement. Check its health immediately.")
+                raise RuntimeError(f"Could not free {self.name}: {exc}") from exc
+        self.emit(f"  Failed replacement left stopped as {aside} for manual cleanup.")
+
+    def restore(self, created=None):
+        if created:
+            self._free_name(created["Id"])
+        elif self.stopping and not self.rollback:
+            # Docker may have created the replacement but lost the response.
+            try:
+                candidate = self.client.containers.get(self.name)
+            except docker.errors.NotFound:
+                pass
+            else:
+                if candidate.id != self.original.id and _belongs_to_operation(candidate, self.marker):
+                    self._free_name(candidate.id)
+        if self.stopping:
+            try:
+                primary = self.client.containers.get(self.name)
+            except docker.errors.NotFound:
+                self.original.rename(self.name)
+            else:
+                if primary.id != self.original.id:
+                    raise RuntimeError(f"{self.name} is occupied; check {self.park}")
+            try:
+                self.client.api.update_container(self.original.id, restart_policy=self.policy)
+            finally:
+                if self.was_running:
+                    self.original.start()
+        if self.previous is not None:
+            try:
+                occupant = self.client.containers.get(self.park)
+            except docker.errors.NotFound:
+                self.previous.rename(self.park)
+            else:
+                if occupant.id != self.previous.id:
+                    raise RuntimeError(f"Cannot restore previous backup {self.previous.id} to {self.park}")
+        self.clear()
+
+    def clear(self):
+        if self.marked:
+            if self.marker.get("self_update"):
+                _finish_recovery(self.name, self.marker)
+            else:
+                _operation_marker(self.name, None)
+            self.marked = False
+
+    def commit(self):
+        self.clear()
+        if self.previous is not None:
+            try:
+                self.previous.remove()
+            except Exception as exc:
+                self.emit(f"Previous backup {self.previous.id} needs manual cleanup: {exc}")
+
+
 def _create_backup_clone(client, name: str, cfg: dict, hcfg: dict, nets: dict,
-                         image_name: str, old_id: str | None, old_image_id: str | None, emit):
+                         image_name: str, old_id: str | None, old_image_id: str | None, emit, *, rollback=False):
     """Create `<name>_oldtmp`: a stopped copy of the running container without
     its Compose labels, to become the `_old` backup once the update has worked.
 
@@ -669,15 +877,19 @@ def _create_backup_clone(client, name: str, cfg: dict, hcfg: dict, nets: dict,
     """
     tmp = f"{name}{_BACKUP_TMP_SUFFIX}"
     try:
-        if not _same_image_content(client, image_name, old_image_id):
+        exact = rollback and old_image_id and client.images.get(image_name).id == old_image_id
+        if not exact and not _same_image_content(client, image_name, old_image_id):
             emit("  (the image tag no longer points at what this container runs, so a "
                  "Compose-safe backup copy can't be made; the renamed container will be "
                  "the backup instead)")
             return None
         try:
-            client.containers.get(tmp).remove(force=True)   # a leftover from an earlier attempt
-        except Exception:
+            client.containers.get(tmp)
+        except docker.errors.NotFound:
             pass
+        else:
+            tmp = f"{name}_{secrets.token_hex(8)}{_BACKUP_TMP_SUFFIX}"
+            emit(f"  Temporary name occupied; preparing the backup as {tmp}.")
 
         specs = _network_specs(nets, old_id or "")
         net_mode = hcfg.get("NetworkMode", "bridge")
@@ -710,7 +922,7 @@ def _create_backup_clone(client, name: str, cfg: dict, hcfg: dict, nets: dict,
         labels = _without_compose_labels(cfg.get("Labels"))
         labels[_BACKUP_OF_LABEL] = name
         labels[_BACKUP_NETS_LABEL] = json.dumps(specs)
-        client.api.create_container(
+        created = client.api.create_container(
             image=image_name, name=tmp,
             hostname=_recreate_hostname(cfg), user=cfg.get("User", ""),
             detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
@@ -721,21 +933,20 @@ def _create_backup_clone(client, name: str, cfg: dict, hcfg: dict, nets: dict,
             host_config=hc, networking_config=nc,
             **_container_extras(cfg, _own_healthcheck(client, cfg, old_image_id)),
         )
-        return client.containers.get(tmp)
+        clone = client.containers.get(tmp)
+        if clone.id != created["Id"]:
+            raise RuntimeError("Temporary copy identity changed")
+        return clone
     except Exception as e:
         emit(f"  Could not prepare a Compose-safe backup copy ({e}); the renamed "
              f"container will be the backup instead.")
-        try:
-            client.containers.get(tmp).remove(force=True)
-        except Exception:
-            pass
         return None
 
 
-def _promote_backup_clone(client, clone, original, name: str, emit) -> bool:
+def _promote_backup_clone(client, clone, original, name: str, emit, *, target=None) -> bool:
     """Swap the Compose-labelled original (currently `<name>_old`) for the
     label-free copy. True when the copy is now the `_old` backup."""
-    old_name, aside = f"{name}_old", f"{name}_oldorig"
+    old_name, aside = target or f"{name}_old", f"{name}_oldorig"
     try:
         original.rename(aside)
     except Exception as e:
@@ -751,7 +962,7 @@ def _promote_backup_clone(client, clone, original, name: str, emit) -> bool:
             emit(f"  Could not put the backup back to '{old_name}': {e2} (it is '{aside}').")
         return False
     try:
-        original.remove(force=True)
+        original.remove()
     except Exception as e:
         emit(f"  Note: could not remove '{aside}' ({e}). It still carries the Compose "
              f"labels, so remove it before the next `docker compose up`.")
@@ -840,40 +1051,48 @@ def _sweep_backups(client, rollbacks: dict, host_id: str, cleanup_images: bool,
     now_iso = datetime.datetime.utcnow().isoformat() + "Z"
     drop = []
     for name, rb in list(rollbacks.items()):
+        key = _container_key(name, host_id)
         with _logs_lock:
-            if _container_key(name, host_id) in _update_running:
+            if key in _update_running:
                 continue
+            _update_running.add(key)
         try:
-            old_c = client.containers.get(f"{name}_old")
-        except docker.errors.NotFound:
-            log(f"[cleanup:{tag}] Purging stale rollback (no {name}_old): {name}")
-            drop.append(name)
-            continue
-        except Exception:
-            continue  # transient error — never purge on a guess
-
-        expired = rb.get("expires_at", "") <= now_iso
-        released = False
-        if not expired and rb.get("reason") == "health":
             try:
-                live = client.containers.get(name)
-                health = (((live.attrs.get("State") or {}).get("Health") or {})
-                          .get("Status") or "").lower()
-                released = health == "healthy"
+                old_c = client.containers.get(_backup_name(name, rb))
+            except docker.errors.NotFound:
+                log(f"[cleanup:{tag}] Purging stale rollback (no {name}_old): {name}")
+                drop.append(name)
+                continue
             except Exception:
-                released = False
-        if not (expired or released):
-            continue
-        try:
-            image_id = old_c.image.id
-            old_c.remove()
-            why = "expired" if expired else "replacement is now healthy"
-            log(f"[cleanup:{tag}] Removed backup {name}_old ({why})")
-            drop.append(name)
-            if cleanup_images:
-                _cleanup_old_image(client, image_id, None, log)
-        except Exception as e:
-            log(f"[cleanup:{tag}] Error removing {name}_old: {e}")
+                continue  # transient error — never purge on a guess
+
+            if not _verified_backup(old_c, name, rb):
+                log(f"[cleanup:{tag}] Cannot verify {name}_old; leaving it for manual review")
+                continue
+            expired = rb.get("expires_at", "") <= now_iso
+            released = False
+            if not expired and rb.get("reason") == "health":
+                try:
+                    live = client.containers.get(name)
+                    health = (((live.attrs.get("State") or {}).get("Health") or {})
+                              .get("Status") or "").lower()
+                    released = health == "healthy"
+                except Exception:
+                    released = False
+            if not (expired or released):
+                continue
+            try:
+                image_id = old_c.image.id
+                old_c.remove()
+                why = "expired" if expired else "replacement is now healthy"
+                log(f"[cleanup:{tag}] Removed backup {name}_old ({why})")
+                drop.append(name)
+                if cleanup_images:
+                    _cleanup_old_image(client, image_id, None, log)
+            except Exception as e:
+                log(f"[cleanup:{tag}] Error removing {name}_old: {e}")
+        finally:
+            _release_operation(key)
     return drop
 
 
@@ -883,7 +1102,9 @@ def sweep_local_backups() -> None:
     with _state_lock:
         state = load_state()
     try:
-        drop = _sweep_backups(docker.from_env(), state.get("rollbacks", {}), "local",
+        records = {name: rb for name, rb in state.get("rollbacks", {}).items()
+                   if name not in state.get("pending_operations", {})}
+        drop = _sweep_backups(docker.from_env(), records, "local",
                               state.get("cleanup_images", False))
     except Exception as e:
         print(f"[cleanup] Docker unavailable: {e}")
@@ -892,7 +1113,8 @@ def sweep_local_backups() -> None:
         with _state_lock:
             state = load_state()
             for name in drop:
-                state.get("rollbacks", {}).pop(name, None)
+                if state.get("rollbacks", {}).get(name) == records.get(name):
+                    state.get("rollbacks", {}).pop(name, None)
             save_state(state)
 
 
@@ -927,13 +1149,14 @@ def sweep_remote_backups() -> None:
         except Exception as e:
             print(f"[cleanup:{host_id}] unreachable, backup sweep skipped: {e}")
             continue
-        drop = _sweep_backups(client, load_host_state(host_id).get("rollbacks", {}),
-                              host_id, cleanup_images)
+        records = load_host_state(host_id).get("rollbacks", {})
+        drop = _sweep_backups(client, records, host_id, cleanup_images)
         if drop:
             with _state_lock:
                 hs = load_host_state(host_id)
                 for name in drop:
-                    hs.setdefault("rollbacks", {}).pop(name, None)
+                    if hs.get("rollbacks", {}).get(name) == records.get(name):
+                        hs.setdefault("rollbacks", {}).pop(name, None)
                 save_host_state(host_id, hs)
 
 
@@ -1044,6 +1267,7 @@ def _helper_write_state(name: str, history_entry: dict, rollback_entry: dict | N
         # A failed self-update restored the old container: its result still holds.
         if history_entry.get("status") == "success":
             _mark_current(state, name)
+            state.get("pending_operations", {}).pop(name, None)
         state.setdefault("history", []).insert(0, history_entry)
         state["history"] = state["history"][:50]
         if rollback_entry:
@@ -1056,16 +1280,9 @@ def _helper_write_state(name: str, history_entry: dict, rollback_entry: dict | N
         print(f"[self-update-helper] Failed to update state.json: {e}")
 
 
-def _helper_reserve_backup(name: str, hours: int, policy: dict) -> None:
-    """Claim `<name>_old` as a retained backup *before* the replacement updater
-    is started.
-
-    The replacement runs its own startup recovery as soon as it boots, while
-    this helper is still verifying it. With backup retention off and no rollback
-    entry, that recovery treats `<name>_old` as an orphan and deletes it — the
-    very container this helper may need to restore. Writing the entry first makes
-    recovery leave it alone; it is corrected or cleared once verification ends.
-    """
+def _helper_reserve_backup(name: str, hours: int, policy: dict, container_id: str,
+                           backup_name=None) -> None:
+    """Keep the fallback visible while a replacement updater is starting."""
     if not os.path.exists(DATA_DIR):
         return
     try:
@@ -1074,26 +1291,64 @@ def _helper_reserve_backup(name: str, hours: int, policy: dict) -> None:
             "backed_up_at": datetime.datetime.utcnow().isoformat() + "Z",
             "expires_at": (datetime.datetime.utcnow()
                            + datetime.timedelta(hours=max(1, hours))).isoformat() + "Z",
-            "restart_policy": policy,
+            "restart_policy": policy, "container_id": container_id,
+            "backup_name": backup_name or f"{name}_old",
         }
         save_state(state)
-        print(f"[self-update-helper] Reserved '{name}_old' so the replacement's "
-              f"startup recovery cannot remove it mid-verification.")
+        print(f"[self-update-helper] Recorded '{name}_old' before verification.")
     except Exception as e:
         print(f"[self-update-helper] Could not reserve backup: {e}")
 
 
-def _helper_drop_clone(client, clone_name: str | None) -> None:
-    """Remove the Compose-safe backup copy if it was not swapped in."""
-    if not clone_name:
-        return
+def _helper_drop_clone(clone) -> None:
+    if clone is not None:
+        try:
+            clone.remove()
+        except Exception as exc:
+            print(f"[self-update-helper] Could not remove unused copy: {exc}")
+
+
+def _arm_helper_recovery(client, name, marker):
+    """A separate short-lived container can restore the updater if its helper dies."""
+    helper = client.containers.get(socket.gethostname())
+    marker["helper_id"] = helper.id
+    volumes = {"/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "rw"}}
+    for mount in helper.attrs.get("Mounts", []):
+        if mount.get("Destination") == DATA_DIR:
+            volumes[mount.get("Name") or mount["Source"]] = {"bind": DATA_DIR, "mode": "rw"}
+            break
+    watch = {"name": name, "marker": marker, "shared": len(volumes) > 1}
+    client.containers.run(helper.attrs["Image"], detach=True, remove=True, volumes=volumes,
+                          network_mode="none", environment={
+                              "DOCKER_UPDATER_RECOVERY": json.dumps(watch)})
+
+
+def _helper_alive(client, marker):
+    helper_id = marker.get("helper_id")
+    if not helper_id:
+        return False
     try:
-        client.containers.get(clone_name).remove(force=True)
-    except Exception:
-        pass
+        return client.containers.get(helper_id).status not in ("exited", "dead", "removing")
+    except docker.errors.NotFound:
+        return False
 
 
-def _run_self_update_helper() -> None:
+def _watch_helper(client, watch):
+    name, marker = watch["name"], watch["marker"]
+    while _helper_alive(client, marker):
+        time.sleep(2)
+    if watch["shared"]:
+        current = load_state().get("pending_operations", {}).get(name)
+        if not current or current.get("operation") != marker["operation"]:
+            return  # Helper already committed or rolled back.
+    else:
+        active = _find_container(client, name)
+        if active is not None and active.status == "running":
+            return
+    _recover_operation(client, name, marker, persist=watch["shared"])
+
+
+def _run_self_update_helper(*, supervised=False) -> None:
     """Called when DOCKER_UPDATER_SELF_UPDATE_SPEC_B64 is set in the environment.
 
     Runs inside a temporary helper container spawned by apply_update. Waits for
@@ -1130,41 +1385,37 @@ def _run_self_update_helper() -> None:
 
     client = get_docker_client()
 
-    # ── Stop the old container ────────────────────────────────────────────────
-    old_container = None
-    for attempt in range(3):
+    # A handoff cut short by a Docker or host restart can leave its record behind.
+    # An older release has no screen to clear it, so it would block every later
+    # upgrade. Once its helper is gone, settle it before starting a new one.
+    with _state_lock:
+        stale = load_state().get("pending_operations", {}).get(name)
+    if stale and stale.get("self_update"):
         try:
-            old_container = client.containers.get(name)
-            print(f"[self-update-helper] Stopping {name} (attempt {attempt + 1})...")
-            old_container.stop(timeout=30)
-            print(f"[self-update-helper] Stopped.")
-            break
+            current = client.containers.get(name)
+            if not _helper_alive(client, stale):
+                if current.id == stale["id"]:
+                    _recover_operation(client, name, stale)
+                else:
+                    _finish_recovery(name, stale)   # recreated by hand since
+                print("[self-update-helper] Cleared the record of an earlier, cut-short upgrade.")
+        except Exception as exc:
+            print(f"[self-update-helper] Could not clear the earlier handoff: {exc}")
+
+    prior = spec.get("previous_backup")
+    if os.path.exists(DATA_DIR):
+        prior = _rollbacks_for_host("local").get(name, prior)
+    cutover = None
+    clone = None
+    if clone_name:
+        try:
+            candidate = client.containers.get(clone_name)
+            if ((candidate.labels or {}).get(_BACKUP_OF_LABEL) == name
+                    and candidate.status in ("created", "exited")
+                    and candidate.id == spec.get("backup_clone_id", candidate.id)):
+                clone = candidate
         except docker.errors.NotFound:
-            print(f"[self-update-helper] {name} already gone.")
-            break
-        except Exception as e:
-            print(f"[self-update-helper] Stop failed: {e}")
-            if attempt < 2:
-                time.sleep(5)
-
-    # ── Rename old → _old (rollback point, restart=no) ───────────────────────
-    try:
-        stale = client.containers.get(old_name)
-        stale.remove(force=True)
-        print(f"[self-update-helper] Removed stale {old_name}.")
-    except docker.errors.NotFound:
-        pass
-
-    if old_container is not None:
-        try:
-            old_container.rename(old_name)
-            client.api.update_container(old_container.id, restart_policy={"Name": "no"})
-            print(f"[self-update-helper] Renamed to {old_name} with restart=no.")
-        except Exception as e:
-            print(f"[self-update-helper] Rename failed: {e} — rollback unavailable.")
-            old_container = None
-
-    # ── Recreate with new image ───────────────────────────────────────────────
+            pass
     print(f"[self-update-helper] Recreating {name} with {image_name}...")
     new_c = None
     try:
@@ -1192,12 +1443,19 @@ def _run_self_update_helper() -> None:
                 simple_net_name: client.api.create_endpoint_config(
                     **_endpoint_kwargs(full_nets[simple_net_name]))
             })
+        old_container = client.containers.get(name)
+        if old_container.id != spec.get("container_id", old_container.id):
+            raise RuntimeError("Updater identity changed before handoff")
+        cutover = _Cutover(client, name, old_container, prior, print, track=True)
+        cutover.supervised = supervised
+        cutover.begin(self_update=True)
+        old_name = cutover.park
 
         new_c = client.api.create_container(
             image=image_name, name=name,
             hostname=_recreate_hostname(cfg), user=cfg.get("User", ""),
             detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
-            entrypoint=cfg.get("Entrypoint"), labels=cfg.get("Labels"),
+            entrypoint=cfg.get("Entrypoint"), labels=cutover.labels(cfg),
             volumes=list((cfg.get("Volumes") or {}).keys()) or None,
             working_dir=cfg.get("WorkingDir", ""),
             ports=_exposed_ports(cfg) or None,
@@ -1212,10 +1470,8 @@ def _run_self_update_helper() -> None:
                 client.api.connect_container_to_network(
                     new_c["Id"], net_name, **_endpoint_kwargs(net_info))
 
-        # Claim the backup before the replacement can boot and run its own
-        # startup recovery — otherwise it may delete `_old` while we verify.
-        if old_container is not None:
-            _helper_reserve_backup(name, backup_hours, orig_policy)
+        # Publish the fallback identity before the replacement reads state.
+        _helper_reserve_backup(name, backup_hours, orig_policy, old_container.id, old_name)
 
         client.api.start(new_c["Id"])
         # Same rule as a normal update: `restarting` is a crash loop, not
@@ -1224,15 +1480,19 @@ def _run_self_update_helper() -> None:
         if not ok:
             raise RuntimeError(f"new container did not stay up: {why}")
         started = client.containers.get(name)
+        if started.id != new_c["Id"]:
+            raise RuntimeError("Replacement identity changed during verification")
 
         # ── Success ───────────────────────────────────────────────────────────
         print(f"[self-update-helper] {name} is up ({why}).")
         now_iso = datetime.datetime.utcnow().isoformat() + "Z"
-        if clone_name and old_container is not None and (backup_enabled or not health_ok):
+        backup_id = old_container.id
+        if clone is not None and (backup_enabled or not health_ok):
             try:
-                if _promote_backup_clone(client, client.containers.get(clone_name), old_container,
-                                         name, lambda m: print(f"[self-update-helper] {m}")):
-                    clone_name = None
+                if _promote_backup_clone(client, clone, old_container, name,
+                                         lambda m: print(f"[self-update-helper] {m}"), target=old_name):
+                    backup_id = clone.id
+                    clone = None
             except Exception as e:
                 print(f"[self-update-helper] Compose-safe backup swap failed: {e}")
         if backup_enabled or not health_ok:
@@ -1241,7 +1501,8 @@ def _run_self_update_helper() -> None:
             ).isoformat() + "Z"
             rollback_entry: dict | None = {
                 "backed_up_at": now_iso, "expires_at": expires_iso,
-                "restart_policy": orig_policy,
+                "restart_policy": orig_policy, "container_id": backup_id, "backup_name": old_name,
+                "reason": "retention" if backup_enabled else "health",
             }
             if backup_enabled:
                 print(f"[self-update-helper] Backup kept for {backup_hours}h.")
@@ -1249,7 +1510,7 @@ def _run_self_update_helper() -> None:
                 print(f"[self-update-helper] {why} — keeping {old_name} as a "
                       f"backup for {backup_hours}h.")
         else:
-            rollback_entry = None
+            rollback_entry = prior if old_name != f"{name}_old" and prior and not prior.get("container_id") else None
             if old_container is not None:
                 try:
                     old_container.remove()
@@ -1261,7 +1522,7 @@ def _run_self_update_helper() -> None:
             # after the old process is gone — so without this, docker-updater
             # was the one container that always left its old image behind.
             if cleanup_images:
-                _cleanup_old_image(client, old_image_id, started.image.id,
+                _cleanup_old_image(client, old_image_id, started.attrs.get("Image"),
                                    lambda m: print(f"[self-update-helper] {m}"))
 
         history_entry = {
@@ -1269,46 +1530,23 @@ def _run_self_update_helper() -> None:
             "updated_at": now_iso, "status": "success", "host_id": "local",
         }
         _helper_write_state(name, history_entry, rollback_entry)
-        _helper_drop_clone(client, clone_name)
+        cutover.marked = False  # Never roll back a verified replacement during cleanup.
+        cutover.commit()
+        _helper_drop_clone(clone)
 
     except Exception as recreate_err:
         # ── Failure: roll back to _old ────────────────────────────────────────
         print(f"[self-update-helper] Recreation failed: {recreate_err}")
-        print(f"[self-update-helper] Rolling back to previous container...")
-        try:
-            _name_free = True
-            if new_c is not None:
-                try:
-                    failed = client.containers.get(name)
-                    failed.stop(timeout=10)
-                    failed.remove()
-                except docker.errors.NotFound:
-                    pass
-                except Exception as e:
-                    print(f"[self-update-helper] Could not remove the failed container: {e}")
-                    _name_free = False
-            if not _name_free:
-                # It still owns the name, so the old container cannot take it
-                # back — a rename would just fail. A running new container beats
-                # nothing running at all.
-                print("[self-update-helper] Failed container still holds the name; "
-                      "restarting it rather than leaving nothing running. Check it.")
-                try:
-                    client.containers.get(name).start()
-                except Exception as e:
-                    print(f"[self-update-helper] Could not restart it either: {e}")
-            elif old_container is not None:
-                old_container.rename(name)
-                try:
-                    client.api.update_container(old_container.id, restart_policy=orig_policy)
-                except Exception:
-                    pass
-                old_container.start()
-                print(f"[self-update-helper] Rollback successful — previous container restored.")
-            else:
-                print(f"[self-update-helper] No old container — manual intervention required.")
-        except Exception as rb_err:
-            print(f"[self-update-helper] Rollback also failed: {rb_err}")
+        touched = cutover is not None and cutover.stopping
+        if touched:
+            print(f"[self-update-helper] Rolling back to previous container...")
+        if cutover is not None:
+            try:
+                cutover.restore(new_c)
+                print("[self-update-helper] Rollback successful — previous container restored."
+                      if touched else f"[self-update-helper] {name} was not stopped or changed.")
+            except Exception as rb_err:
+                print(f"[self-update-helper] Rollback also failed: {rb_err}")
 
         now_iso = datetime.datetime.utcnow().isoformat() + "Z"
         history_entry = {
@@ -1316,8 +1554,8 @@ def _run_self_update_helper() -> None:
             "updated_at": now_iso,
             "status": f"error: {recreate_err}", "host_id": "local",
         }
-        _helper_write_state(name, history_entry, None)
-        _helper_drop_clone(client, clone_name)
+        _helper_write_state(name, history_entry, prior)
+        _helper_drop_clone(clone)
 
 
 def _log_path(name: str, host_id: str = "local") -> str:
@@ -2803,19 +3041,23 @@ def check_for_updates(notify: bool = False, include_system: bool = True) -> None
                 client = get_docker_client(host.get("url"))
                 client.ping()
                 available = _scan_host(client, host_id)
-                hs = load_host_state(host_id)
-                hs["available"]  = available
-                hs["last_check"] = datetime.datetime.utcnow().isoformat() + "Z"
-                hs["status"]     = "online"
-                hs.pop("last_error", None)
+                # Do all Docker I/O before reading the state we are about to modify.
+                unused = None
                 if _unused_on:
                     try:
-                        hs["unused_images"] = _scan_unused_images(client, host_id)
-                        _note_unused_images(hs["unused_images"], host_id, host_name,
-                                            all_updates, active_keys)
+                        unused = _scan_unused_images(client, host_id)
+                        _note_unused_images(unused, host_id, host_name, all_updates, active_keys)
                     except Exception as e:
                         print(f"[checker:{host_id}] Unused-image scan failed: {e}")
-                save_host_state(host_id, hs)
+                with _state_lock:
+                    hs = load_host_state(host_id)
+                    hs["available"] = available
+                    hs["last_check"] = datetime.datetime.utcnow().isoformat() + "Z"
+                    hs["status"] = "online"
+                    hs.pop("last_error", None)
+                    if unused is not None and unused_images_enabled(load_state()):
+                        hs["unused_images"] = unused
+                    save_host_state(host_id, hs)
                 updates = [n for n, v in available.items() if v["has_update"]]
                 notify_updates = [n for n in updates
                                   if _not_deferred(hs.get("deferred", {}), n)]
@@ -2828,10 +3070,11 @@ def check_for_updates(notify: bool = False, include_system: bool = True) -> None
                       + (f" {_held} deferred, not notified." if _held else ""))
             except Exception as e:
                 print(f"[checker:{host_id}] Offline: {e}")
-                hs = load_host_state(host_id)
-                hs["status"]     = "offline"
-                hs["last_error"] = str(e)
-                save_host_state(host_id, hs)
+                with _state_lock:
+                    hs = load_host_state(host_id)
+                    hs["status"]     = "offline"
+                    hs["last_error"] = str(e)
+                    save_host_state(host_id, hs)
 
         count = len(all_updates)
         _rl = ", ".join(f"{h}: {v} left" for h, v in _rate_limit_seen.items())
@@ -3112,6 +3355,10 @@ def apply_update(container_name: str, host_id: str = "local",
                 return
             client = get_docker_client(host.get("url"))
 
+        if host_id == "local":
+            with _state_lock:
+                if container_name in load_state().get("pending_operations", {}):
+                    raise RuntimeError("Resolve the interrupted operation before updating.")
         container   = client.containers.get(container_name)
         old_id      = container.id
         attrs       = container.attrs
@@ -3212,6 +3459,10 @@ def apply_update(container_name: str, host_id: str = "local",
                     _su_data_host = _parts[0]
                     break
 
+            for mount in attrs.get("Mounts", []):
+                if mount.get("Destination") == DATA_DIR:
+                    _su_data_host = mount.get("Name") or mount.get("Source") or _su_data_host
+                    break
             _su_spec = json.dumps({
                 "name": container_name, "image": image_name,
                 "cfg": cfg, "hcfg": hcfg, "full_nets": _su_nets,
@@ -3220,6 +3471,9 @@ def apply_update(container_name: str, host_id: str = "local",
                 "cleanup_images": _su_cleanup_images,
                 "old_image_id": old_image_id,
                 "healthcheck": _hc_override,
+                "container_id": old_id,
+                "previous_backup": _su_bst.get("rollbacks", {}).get(container_name),
+                "backup_clone_id": _backup_clone.id if _backup_clone is not None else None,
                 "backup_clone": _backup_clone.name if _backup_clone is not None else None,
             })
             _su_spec_b64 = base64.b64encode(_su_spec.encode()).decode()
@@ -3231,7 +3485,6 @@ def apply_update(container_name: str, host_id: str = "local",
                 emit("  Data volume found — rollback + history will be recorded.")
             else:
                 emit("  Data volume path not detected — rollback won't appear in UI")
-                emit("  (startup recovery self-heals if the new container fails).")
             try:
                 client.containers.run(
                     image_name,
@@ -3250,29 +3503,8 @@ def apply_update(container_name: str, host_id: str = "local",
                 emit(f"  container using image: {image_name}")
             return
         # ─────────────────────────────────────────────────────────────────────
-
-        emit("\n▶ Stopping old container...")
-        container.stop(timeout=30)
-
-        # Remove any stale _old container left by a previous failed rollback
-        old_name = f"{container_name}_old"
-        try:
-            stale = client.containers.get(old_name)
-            emit(f"  Removing stale {old_name} from previous failed update...")
-            stale.remove(force=True)
-        except docker.errors.NotFound:
-            pass
-
-        emit("▶ Renaming old container (kept for rollback)...")
-        container.rename(old_name)
-        old_container = client.containers.get(old_name)
-        # Disable auto-start on the backup so a host reboot doesn't start both
-        # the current container and its _old backup simultaneously.
-        try:
-            client.api.update_container(old_container.id, restart_policy={"Name": "no"})
-        except Exception:
-            pass
-
+        old_name = _backup_name(container_name, _rollbacks_for_host(host_id).get(container_name))
+        old_container = container
         # Read backup setting before recreation so we know what to do on success
         with _state_lock:
             _bst = load_state()
@@ -3310,13 +3542,18 @@ def apply_update(container_name: str, host_id: str = "local",
             })
 
         # ── Recreation with rollback ──────────────────────────────────────────
+        cutover = _Cutover(client, container_name, container,
+                            _rollbacks_for_host(host_id).get(container_name), emit,
+                            track=host_id == "local")
         new_c = None
         try:
+            emit("▶ Stopping old container...")
+            cutover.begin()
             new_c = client.api.create_container(
                 image=image_name, name=container_name,
                 hostname=_recreate_hostname(cfg), user=cfg.get("User", ""),
                 detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
-                entrypoint=cfg.get("Entrypoint"), labels=cfg.get("Labels"),
+                entrypoint=cfg.get("Entrypoint"), labels=cutover.labels(cfg),
                 volumes=list((cfg.get("Volumes") or {}).keys()) or None,
                 working_dir=cfg.get("WorkingDir", ""),
                 ports=_exposed_ports(cfg) or None,
@@ -3344,6 +3581,8 @@ def apply_update(container_name: str, host_id: str = "local",
             if not _ok:
                 raise RuntimeError(f"new container did not stay up: {_why}")
             started = client.containers.get(container_name)
+            if started.id != new_c["Id"]:
+                raise RuntimeError("Replacement identity changed during verification")
 
             # Keep the old container if retention is on, or if we could not
             # positively confirm the new one is healthy — never remove the only
@@ -3361,59 +3600,33 @@ def apply_update(container_name: str, host_id: str = "local",
                          f"new container reports healthy (at most {_backup_hours}h), "
                          f"rather than removing the only way back now.")
                 if _backup_clone is not None and _promote_backup_clone(
-                        client, _backup_clone, old_container, container_name, emit):
+                        client, _backup_clone, old_container, container_name, emit, target=old_name):
                     _clone_in_use = True
                 if _cleanup_images:
                     emit("  Old image kept while that backup exists. It will be "
                          "removed when the backup is released, deleted or expires.")
             else:
                 emit("▶ Removing old container...")
-                old_container.remove()
+                try:
+                    old_container.remove()
+                except Exception as exc:
+                    emit(f"  {old_name} needs manual cleanup: {exc}")
                 if _cleanup_images:
-                    _cleanup_old_image(client, old_image_id, started.image.id, emit)
+                    _cleanup_old_image(client, old_image_id, started.attrs.get("Image"), emit)
             emit(f"\nSUCCESS: {container_name} updated and running.")
 
         except Exception as recreate_err:
             emit(f"\nERROR during recreation: {recreate_err}")
-            emit("▶ Rolling back to previous container...")
+            touched = cutover.stopping
+            if touched:
+                emit("▶ Rolling back to previous container...")
             try:
-                # Remove the failed new container if it was created
-                _name_free = True
-                if new_c is not None:
-                    try:
-                        failed = client.containers.get(container_name)
-                        failed.stop(timeout=10)
-                        failed.remove()
-                    except docker.errors.NotFound:
-                        pass
-                    except Exception as e:
-                        emit(f"  Could not remove the failed container: {e}")
-                        _name_free = False
-                if not _name_free:
-                    # It still owns the name, so renaming the backup onto it can
-                    # only fail. Leave something running rather than nothing.
-                    emit("  The failed container still holds the name — restarting it "
-                         "rather than leaving nothing running. Please check it.")
-                    try:
-                        client.containers.get(container_name).start()
-                    except Exception as e:
-                        emit(f"  Could not restart it either: {e}")
-                    raise RuntimeError("could not free the container name")
-                # Rename _old back to original name, restore restart policy, restart
-                old_container.rename(container_name)
-                try:
-                    client.api.update_container(
-                        old_container.id,
-                        restart_policy=hcfg.get("RestartPolicy", {"Name": "unless-stopped"}),
-                    )
-                except Exception:
-                    pass
-                old_container.start()
-                emit("  Rollback successful — previous container restored.")
+                cutover.restore(new_c)
+                emit("  Rollback successful — previous container restored." if touched
+                     else f"  '{container_name}' was not stopped or changed.")
             except Exception as rb_err:
-                emit(f"  Rollback failed: {rb_err}")
-                emit(f"  Manual intervention required: check container '{old_name}'")
-            raise recreate_err
+                emit(f"  Manual intervention required: {rb_err}. Check '{old_name}'.")
+            raise
         # ── End rollback block ────────────────────────────────────────────────
 
         history_entry = {
@@ -3422,6 +3635,8 @@ def apply_update(container_name: str, host_id: str = "local",
             "status": "success", "host_id": host_id,
         }
         rollback_entry = {
+            "container_id": _backup_clone.id if _clone_in_use else old_id,
+            "backup_name": old_name,
             "backed_up_at": datetime.datetime.utcnow().isoformat() + "Z",
             "expires_at": _expires,
             "restart_policy": hcfg.get("RestartPolicy", {"Name": "unless-stopped"}),
@@ -3440,18 +3655,21 @@ def apply_update(container_name: str, host_id: str = "local",
                     state.setdefault("rollbacks", {})[container_name] = rollback_entry
                 else:
                     state.setdefault("rollbacks", {}).pop(container_name, None)
+                state.get("pending_operations", {}).pop(container_name, None)
                 save_state(state)
+                cutover.marked = False
         else:
-            hs = load_host_state(host_id)
-            _mark_current(hs, container_name)
-            hs.setdefault("history", []).insert(0, history_entry)
-            hs["history"] = hs["history"][:50]
-            if rollback_entry:
-                hs.setdefault("rollbacks", {})[container_name] = rollback_entry
-            else:
-                hs.setdefault("rollbacks", {}).pop(container_name, None)
-            save_host_state(host_id, hs)
-
+            with _state_lock:
+                hs = load_host_state(host_id)
+                _mark_current(hs, container_name)
+                hs.setdefault("history", []).insert(0, history_entry)
+                hs["history"] = hs["history"][:50]
+                if rollback_entry:
+                    hs.setdefault("rollbacks", {})[container_name] = rollback_entry
+                else:
+                    hs.setdefault("rollbacks", {}).pop(container_name, None)
+                save_host_state(host_id, hs)
+        cutover.commit()
         # ── Restart sibling compose-stack members (opt-in, issue #12) ─────────
         try:
             with _state_lock:
@@ -3476,14 +3694,15 @@ def apply_update(container_name: str, host_id: str = "local",
                 state["history"] = state["history"][:50]
                 save_state(state)
         else:
-            hs = load_host_state(host_id)
-            hs.setdefault("history", []).insert(0, history_entry)
-            hs["history"] = hs["history"][:50]
-            save_host_state(host_id, hs)
+            with _state_lock:
+                hs = load_host_state(host_id)
+                hs.setdefault("history", []).insert(0, history_entry)
+                hs["history"] = hs["history"][:50]
+                save_host_state(host_id, hs)
     finally:
         if _backup_clone is not None and not _clone_in_use:
             try:
-                _backup_clone.remove(force=True)
+                _backup_clone.remove()
             except Exception:
                 pass
         _persist_log(key, container_name, host_id)
@@ -3504,6 +3723,8 @@ def apply_rollback(container_name: str, host_id: str = "local",
         _update_logs.setdefault(key, [])
     log = _update_logs[key]
 
+    outgoing_copy = None
+
     def emit(line: str) -> None:
         print(f"[rollback:{host_id}:{container_name}] {line}")
         log.append(line)
@@ -3519,7 +3740,7 @@ def apply_rollback(container_name: str, host_id: str = "local",
                 return
             client = get_docker_client(host.get("url"))
 
-        old_name = f"{container_name}_old"
+        old_name = _backup_name(container_name, _rollbacks_for_host(host_id).get(container_name))
         emit(f"Container : {container_name}")
         emit(f"Host      : {host_id}")
         emit("")
@@ -3537,6 +3758,8 @@ def apply_rollback(container_name: str, host_id: str = "local",
             emit("  The current container has NOT been touched and is still running.")
             raise RuntimeError(f"rollback aborted — backup '{old_name}' not found")
 
+        if not _verified_backup(old_container, container_name, _rollbacks_for_host(host_id).get(container_name)):
+            raise RuntimeError(f"Cannot verify backup {old_name}; check it in Docker before rolling back.")
         _bk_image = (old_container.attrs.get("Config") or {}).get("Image")
         _bk_image_id = old_container.attrs.get("Image")
         if not _bk_image_id:
@@ -3562,37 +3785,40 @@ def apply_rollback(container_name: str, host_id: str = "local",
                  "the current container is restored.")
         emit(f"  Backup OK — '{old_name}' ({_bk_image}).")
 
+        with _state_lock:
+            settings = load_state()
+        keep_for_retention = settings.get("backup_enabled", False)
+        backup_hours = int(settings.get("backup_hours", 24))
+        if host_id == "local" and container_name in settings.get("pending_operations", {}):
+            raise RuntimeError("Resolve the interrupted operation before rollback.")
         emit("▶ Stopping current container...")
-        _restore_spec = None
+        cutover = None
         try:
             current = client.containers.get(container_name)
-            # Keep enough to put the current container back if the backup
-            # turns out not to start (see the recovery block below).
-            _restore_spec = {
-                "cfg": current.attrs.get("Config") or {},
-                "hcfg": current.attrs.get("HostConfig") or {},
-                "nets": (current.attrs.get("NetworkSettings") or {}).get("Networks") or {},
-                "image": (current.attrs.get("Config") or {}).get("Image"),
-            }
-            current.stop(timeout=30)
-            current.rename(f"{container_name}_rollingback")
         except docker.errors.NotFound:
             emit("  Current container not found, continuing...")
+        else:
+            cfg = current.attrs["Config"]
+            if _compose_project(cfg):
+                outgoing_copy = _create_backup_clone(
+                    client, container_name, cfg, current.attrs["HostConfig"],
+                    current.attrs["NetworkSettings"]["Networks"], cfg["Image"],
+                    current.id, current.attrs.get("Image"), emit, rollback=True)
+                if outgoing_copy is None:
+                    raise RuntimeError("Cannot prepare a Compose-safe rollback. Current service left untouched.")
+            cutover = _Cutover(client, container_name, current, None, emit,
+                                track=host_id == "local", rollback=True)
+            try:
+                cutover.begin()
+            except Exception:
+                cutover.restore()
+                raise
 
         def _unpark(why: str) -> None:
-            """Put the container we were rolling back FROM back into service."""
-            if _restore_spec is None:
-                return
-            emit(f"▶ {why}")
-            try:
-                _prev = client.containers.get(f"{container_name}_rollingback")
-                _prev.rename(container_name)
-                _prev.start()
-                emit("  Previous container is running again — no service lost.")
-            except Exception as e:
-                emit(f"  Could not restore it automatically: {e}")
-                emit(f"  Manual step: rename '{container_name}_rollingback' back to "
-                     f"'{container_name}' and start it.")
+            if cutover is not None:
+                emit(why)
+                cutover.restore()
+                emit("  Previous container is running again.")
 
         emit("▶ Restoring previous container...")
         _compose_safe = bool((old_container.attrs.get("Config", {}).get("Labels") or {})
@@ -3625,6 +3851,8 @@ def apply_rollback(container_name: str, host_id: str = "local",
             _ok, _health_ok, _why = _container_is_up(client, container_name)
             if not _ok:
                 raise RuntimeError(_why)
+            if client.containers.get(container_name).id != old_container.id:
+                raise RuntimeError("Restored container identity changed")
         except Exception as _start_err:
             # The backup didn't come up. Undo the cutover and put the container
             # we were rolling back FROM back into service, rather than leaving
@@ -3665,44 +3893,41 @@ def apply_rollback(container_name: str, host_id: str = "local",
                     emit(f"  Could not start it either: {e}")
             raise RuntimeError(f"rollback failed, backup would not start: {_start_err}")
 
-        # Cutover succeeded. Only discard the container we rolled back from if
-        # the replacement's health was actually confirmed — otherwise keep it as
-        # a normal backup so there is still a way back.
+        # Retention is a global setting, including for remote hosts. Only a
+        # temporary health hold should be released when the service turns healthy.
         _kept_entry = None
         _park = f"{container_name}_rollingback"
-        if _health_ok:
+        if _health_ok and not keep_for_retention:
             try:
-                client.containers.get(_park).remove(force=True)
+                if cutover:
+                    cutover.original.remove()
             except docker.errors.NotFound:
                 pass
             except Exception as _rm_err:
                 emit(f"  Note: could not remove '{_park}': {_rm_err}")
-        else:
+        elif cutover:
             try:
-                _kept = client.containers.get(_park)
-                _kept.rename(old_name)
-                try:
-                    client.api.update_container(_kept.id,
-                                                restart_policy={"Name": "no"})
-                except Exception as e:
-                    # Keeping the fallback is worth more than a tidy policy, but
-                    # say so loudly: on a reboot both could try to claim the same
-                    # ports until one is dealt with.
-                    emit(f"  WARNING: could not set '{old_name}' to restart=no ({e}).")
-                    emit(f"  On a host reboot it could start alongside "
-                         f"'{container_name}'. Delete it from the Backups tab "
-                         f"once you're happy with the rollback.")
-                with _state_lock:
-                    _kb = load_state() if host_id == "local" else load_host_state(host_id)
-                _kb_hours = int(_kb.get("backup_hours", 24))
+                if outgoing_copy is not None:
+                    outgoing_copy.rename(old_name)
+                    _kept, outgoing_copy = outgoing_copy, None
+                    try:
+                        cutover.original.remove()
+                    except Exception as exc:
+                        emit(f"  Check {_park} manually: could not remove Compose original: {exc}")
+                else:
+                    _kept = cutover.original
+                    _kept.rename(old_name)
+                # begin() disabled restart on the original. Copies are created with restart=no.
                 _kept_entry = {
                     "backed_up_at": datetime.datetime.utcnow().isoformat() + "Z",
                     "expires_at": (datetime.datetime.utcnow()
-                                   + datetime.timedelta(hours=_kb_hours)).isoformat() + "Z",
+                                   + datetime.timedelta(hours=backup_hours)).isoformat() + "Z",
                     # The policy belongs to the container being kept, not the
                     # one we just promoted.
-                    "restart_policy": ((_restore_spec or {}).get("hcfg", {})
-                                       .get("RestartPolicy") or {"Name": "unless-stopped"}),
+                    "container_id": _kept.id,
+                    "backup_name": old_name,
+                    "restart_policy": cutover.policy,
+                    "reason": "retention" if keep_for_retention else "health",
                 }
                 emit(f"  {_why.capitalize()} — kept the previous container "
                      f"as backup '{old_name}'.")
@@ -3733,21 +3958,28 @@ def apply_rollback(container_name: str, host_id: str = "local",
                     state.setdefault("rollbacks", {}).pop(container_name, None)
                 state["history"].insert(0, history_entry)
                 state["history"] = state["history"][:50]
+                state.get("pending_operations", {}).pop(container_name, None)
                 save_state(state)
         else:
-            hs = load_host_state(host_id)
-            _mark_rolled_back(hs, container_name)
-            if _kept_entry:
-                hs.setdefault("rollbacks", {})[container_name] = _kept_entry
-            else:
-                hs.setdefault("rollbacks", {}).pop(container_name, None)
-            hs.setdefault("history", []).insert(0, history_entry)
-            hs["history"] = hs["history"][:50]
-            save_host_state(host_id, hs)
+            with _state_lock:
+                hs = load_host_state(host_id)
+                _mark_rolled_back(hs, container_name)
+                if _kept_entry:
+                    hs.setdefault("rollbacks", {})[container_name] = _kept_entry
+                else:
+                    hs.setdefault("rollbacks", {}).pop(container_name, None)
+                hs.setdefault("history", []).insert(0, history_entry)
+                hs["history"] = hs["history"][:50]
+                save_host_state(host_id, hs)
 
     except Exception as e:
         emit(f"\nERROR: {e}")
     finally:
+        if outgoing_copy is not None:
+            try:
+                outgoing_copy.remove()
+            except Exception as exc:
+                emit(f"  Unused rollback copy needs cleanup: {exc}")
         _persist_log(key, container_name, host_id)
         with _logs_lock:
             _update_running.discard(key)
@@ -4051,6 +4283,13 @@ def _unused_images_view(state: dict, remote_hosts_info: list) -> list:
     return rows
 
 
+def _legacy_backups(state):
+    # Include records for stopped services, which do not appear in the live list.
+    return {name for name, record in state.get("rollbacks", {}).items()
+            if record and not record.get("container_id")
+            and name not in state.get("pending_operations", {})}
+
+
 @app.route("/api/status")
 def api_status():
     today = datetime.date.today().isoformat()
@@ -4072,6 +4311,9 @@ def api_status():
             state = load_state()
 
     containers = []
+    reviews = _legacy_backups(state)
+    offline_backups = []
+    pending = state.get("pending_operations", {})
     try:
         client = docker.from_env()
         for container in client.containers.list():
@@ -4101,14 +4343,18 @@ def api_status():
                 has_logs    = key in _update_logs
             now_iso = datetime.datetime.utcnow().isoformat() + "Z"
             rb = state.get("rollbacks", {}).get(name)
-            has_rollback = bool(rb and rb.get("expires_at", "") > now_iso)
+            has_rollback = bool(rb and rb.get("expires_at", "") > now_iso
+                                and name not in state.get("pending_operations", {}))
             if has_rollback:
                 try:
-                    client.containers.get(f"{name}_old")
+                    has_rollback = _verified_backup(client.containers.get(_backup_name(name, rb)), name, rb)
+                    if has_rollback:
+                        reviews.discard(name)
                 except docker.errors.NotFound:
+                    reviews.discard(name)
                     has_rollback = False
                 except Exception:
-                    pass
+                    has_rollback = False
             _cl_override = state.get("changelog_urls", {}).get(name)
             _compose = (container.labels or {}).get("com.docker.compose.project")
             containers.append({
@@ -4133,6 +4379,23 @@ def api_status():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+    shown = {c["name"] for c in containers}
+    for name, record in state.get("rollbacks", {}).items():
+        if name in shown or name in pending or name in reviews:
+            continue
+        if record.get("expires_at", "") <= datetime.datetime.utcnow().isoformat() + "Z":
+            continue
+        try:
+            saved = client.containers.get(_backup_name(name, record))
+            if _verified_backup(saved, name, record):
+                offline_backups.append({"name": name, "host_id": "local", "host_name": "Local",
+                                        "image": saved.attrs["Config"]["Image"],
+                                        "rollback_expires": record["expires_at"]})
+        except docker.errors.NotFound:
+            pass
+        except Exception as exc:
+            print(f"[backups] Could not inspect {name}: {exc}")
+
     # ── Remote hosts (from cached state — no live Docker calls) ───────────────
     remote_hosts_info = []
     all_history = list(state.get("history", []))
@@ -4149,16 +4412,27 @@ def api_status():
             "status": host_status,
             "last_check": hs.get("last_check"),
             "last_error": hs.get("last_error"),
+            "backup_reviews": sorted(_legacy_backups(hs)),
         })
+
+        for name, record in hs.get("rollbacks", {}).items():
+            if (name not in hs.get("available", {}) and record.get("container_id")
+                    and record.get("expires_at", "") > datetime.datetime.utcnow().isoformat() + "Z"):
+                offline_backups.append({"name": name, "host_id": host_id, "host_name": host_name,
+                                        "image": record.get("image", ""),
+                                        "rollback_expires": record["expires_at"]})
 
         # Expire deferred for this host
         h_deferred = hs.get("deferred", {})
         h_expired  = [n for n, d in h_deferred.items() if d.get("until","") <= today]
         if h_expired:
-            for n in h_expired:
-                h_deferred.pop(n, None)
-            hs["deferred"] = h_deferred
-            save_host_state(host_id, hs)
+            with _state_lock:
+                hs = load_host_state(host_id)
+                h_deferred = hs.get("deferred", {})
+                for n in h_expired:
+                    if h_deferred.get(n, {}).get("until", "") <= today:
+                        h_deferred.pop(n, None)
+                save_host_state(host_id, hs)
 
         for cname, cinfo in hs.get("available", {}).items():
             unchecked_reason = (
@@ -4190,7 +4464,7 @@ def api_status():
             # entry whose _old has gone.
             _h_rb = hs.get("rollbacks", {}).get(cname)
             _h_now = datetime.datetime.utcnow().isoformat() + "Z"
-            _h_has_rb = bool(_h_rb and _h_rb.get("expires_at", "") > _h_now)
+            _h_has_rb = bool(_h_rb and _h_rb.get("container_id") and _h_rb.get("expires_at", "") > _h_now)
             containers.append({
                 "name": cname, "image": cinfo.get("image", ""),
                 "status": cstatus,
@@ -4223,12 +4497,18 @@ def api_status():
     containers.sort(key=lambda c: (ORDER.get(c["status"], 9), c["host_name"], c["name"]))
     all_history.sort(key=lambda h: h.get("updated_at", ""), reverse=True)
 
+    with _logs_lock:
+        busy = set(_update_running)
     hosts_full = [{"id": "local", "name": "Local",
                    "url": "unix:///var/run/docker.sock",
                    "status": "online", "last_check": state.get("last_check"),
-                   "builtin": True}
+                   "builtin": True, "backup_reviews": sorted(reviews),
+                   "pending_recovery": sorted(set(pending) - busy),
+                   "review_names": {n: _backup_name(n, state["rollbacks"][n]) for n in reviews}}
                   ] + remote_hosts_info
 
+    for h in hosts_full:
+        h["offline_backups"] = [b for b in offline_backups if b["host_id"] == h["id"]]
     payload = {
         "containers":   containers,
         "last_check":   state.get("last_check"),
@@ -4297,6 +4577,129 @@ def api_rollback(name):
     return jsonify({"ok": True})
 
 
+@app.route("/api/recovery/<name>", methods=["GET", "POST"])
+def api_recovery(name):
+    """Explicitly accept the live service after an interrupted local operation."""
+    key = _container_key(name, "local")
+    with _logs_lock:
+        if key in _update_running:
+            return jsonify(error="Operation in progress."), 409
+        _update_running.add(key)
+    try:
+        with _state_lock:
+            marker = load_state().get("pending_operations", {}).get(name)
+        if not marker:
+            return jsonify(error="No interrupted operation."), 404
+        client = docker.from_env()
+        if _helper_alive(client, marker):
+            return jsonify(error="The self-update helper is still running."), 409
+        active = _find_container(client, name)
+        if active is None or active.id == marker["id"]:
+            review = {"retry": True, "original": marker["id"], "operation": marker.get("operation")}
+            if request.method == "POST":
+                if request.get_json(silent=True) != review:
+                    return jsonify(error="Recovery changed. Review it again."), 409
+                _recover_operation(client, name, marker)
+            return jsonify(review)
+        health = ((active.attrs.get("State") or {}).get("Health") or {}).get("Status")
+        if active.status != "running" or health not in (None, "healthy"):
+            return jsonify(error="Check the current service in Docker. It must be running and healthy."), 409
+        park = marker["park"]
+        fallback = _find_container(client, park)
+        review = {"current": active.id, "original": marker["id"], "park": park,
+                  "parked": fallback.id if fallback else None, "operation": marker.get("operation"),
+                  "previous": marker.get("previous_name")}
+        if request.method == "GET":
+            return jsonify(review)
+        if request.get_json(silent=True) != review:
+            return jsonify(error="The containers changed. Review them again."), 409
+        # Acceptance is non-destructive. Never assign ownership of a name collision.
+        if (fallback and fallback.id == marker["id"] and park == f"{name}_rollingback"
+                and fallback.status in ("exited", "created")):
+            park = f"{name}_old"
+            if _find_container(client, park) is not None:
+                return jsonify(error="Backup name occupied. Review both containers in Docker."), 409
+            fallback.rename(park)
+        with _state_lock:
+            state = load_state()
+            if state.get("pending_operations", {}).get(name) != marker:
+                return jsonify(error="Recovery record changed."), 409
+            records = state.setdefault("rollbacks", {})
+            if fallback and fallback.id == marker["id"] and fallback.status in ("exited", "created"):
+                # Make this a reviewed backup, never schedule automatic deletion here.
+                records[name] = {"backup_name": park, "restart_policy": marker["policy"],
+                                 "review_id": marker["id"], "expires_at": ""}
+            elif records.get(name, {}).get("container_id") == active.id:
+                records.pop(name, None)
+            state["pending_operations"].pop(name)
+            state.setdefault("history", []).insert(0, {
+                "container": name, "host_id": "local", "image": active.attrs["Config"]["Image"],
+                "status": "success", "updated_at": datetime.datetime.utcnow().isoformat() + "Z",
+                "recovery": review})
+            state["history"] = state["history"][:50]
+            save_state(state)
+        return jsonify(ok=True)
+    except Exception as exc:
+        return jsonify(error=f"Could not resolve the interrupted operation: {exc}"), 500
+    finally:
+        _release_operation(key)
+
+
+@app.route("/api/backup/<name>/review", methods=["GET", "POST"])
+def api_backup_review(name):
+    """Bind an older backup only after the operator confirms its inspected ID."""
+    host_id = request.args.get("host", "local")
+    key = _container_key(name, host_id)
+    with _logs_lock:
+        if key in _update_running:
+            return jsonify(error="Operation in progress."), 409
+        _update_running.add(key)
+    try:
+        if host_id != "local" and not any(h["id"] == host_id for h in load_hosts()):
+            return jsonify(error="Host not found."), 404
+        with _state_lock:
+            state = load_state() if host_id == "local" else load_host_state(host_id)
+            if name not in _legacy_backups(state):
+                return jsonify(error="No older backup awaiting review."), 409
+            record = dict(state["rollbacks"][name])
+        candidate = _client_for_host(host_id).containers.get(_backup_name(name, record))
+        if record.get("review_id") and record["review_id"] != candidate.id:
+            return jsonify(error="Backup identity changed. Check the parked container in Docker."), 409
+        owner = (candidate.labels or {}).get(_BACKUP_OF_LABEL)
+        if candidate.status not in ("exited", "created") or (owner and owner != name):
+            return jsonify(error="Container is active or belongs to a different service."), 409
+        if request.method == "GET":
+            return jsonify(container_id=candidate.id, backup_name=candidate.name, image=candidate.attrs["Config"]["Image"],
+                           backed_up_at=record.get("backed_up_at"))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get("container_id") != candidate.id:
+            return jsonify(error="Container identity changed. Review the backup again."), 409
+        with _state_lock:
+            settings = load_state()
+            state = settings if host_id == "local" else load_host_state(host_id)
+            if name not in _legacy_backups(state) or state["rollbacks"][name] != record:
+                return jsonify(error="Backup record changed. Review the backup again."), 409
+            now = datetime.datetime.utcnow()
+            # Never expire a newly confirmed legacy record on the next poll.
+            if record.get("expires_at", "") <= now.isoformat() + "Z":
+                hours = max(1, int(settings.get("backup_hours", 24)))
+                record["expires_at"] = (now + datetime.timedelta(hours=hours)).isoformat() + "Z"
+            record.pop("review_id", None)
+            record.update(container_id=candidate.id, reason="retention", image=candidate.attrs["Config"]["Image"])
+            state["rollbacks"][name] = record
+            if host_id == "local":
+                save_state(state)
+            else:
+                save_host_state(host_id, state)
+        return jsonify(ok=True)
+    except docker.errors.NotFound:
+        return jsonify(error="Backup container is missing."), 404
+    except Exception as exc:
+        return jsonify(error=f"Could not review backup: {exc}"), 500
+    finally:
+        _release_operation(key)
+
+
 @app.route("/api/backup/<name>", methods=["DELETE"])
 def api_backup_delete(name):
     """Manually delete a kept backup (the <name>_old container) and clear its
@@ -4306,7 +4709,19 @@ def api_backup_delete(name):
     with _logs_lock:
         if key in _update_running:
             return jsonify({"error": "Operation in progress — try again shortly."}), 409
-    old_name = f"{name}_old"
+        _update_running.add(key)
+    try:
+        return _delete_backup(name, host_id)
+    finally:
+        _release_operation(key)
+
+
+def _delete_backup(name, host_id):
+    if host_id == "local":
+        with _state_lock:
+            if name in load_state().get("pending_operations", {}):
+                return jsonify({"error": "Resolve the interrupted operation before deletion."}), 409
+    old_name = _backup_name(name, _rollbacks_for_host(host_id).get(name))
     try:
         if host_id == "local":
             client = docker.from_env()
@@ -4319,8 +4734,10 @@ def api_backup_delete(name):
         return jsonify({"error": f"Docker unavailable: {e}"}), 500
     try:
         _bkc = client.containers.get(old_name)
+        if not _verified_backup(_bkc, name, _rollbacks_for_host(host_id).get(name)):
+            return jsonify({"error": "Backup identity could not be verified. Review it in Docker."}), 409
         _bkc_image_id = _bkc.image.id
-        _bkc.remove(force=True)
+        _bkc.remove()
         print(f"[backup] Deleted backup container {old_name}")
         with _state_lock:
             if load_state().get("cleanup_images", False):
@@ -4335,9 +4752,10 @@ def api_backup_delete(name):
             state.setdefault("rollbacks", {}).pop(name, None)
             save_state(state)
     else:
-        hs = load_host_state(host_id)
-        hs.setdefault("rollbacks", {}).pop(name, None)
-        save_host_state(host_id, hs)
+        with _state_lock:
+            hs = load_host_state(host_id)
+            hs.setdefault("rollbacks", {}).pop(name, None)
+            save_host_state(host_id, hs)
     return jsonify({"ok": True})
 
 
@@ -4382,7 +4800,7 @@ def api_backup_mounts(name):
         # The backup is what will run after a rollback; it was recreated with
         # the same mounts, but read it rather than assume.
         try:
-            c = client.containers.get(f"{name}_old")
+            c = client.containers.get(_backup_name(name, _rollbacks_for_host(host_id).get(name)))
         except docker.errors.NotFound:
             c = client.containers.get(name)
         return jsonify({"mounts": _writable_data_mounts(c.attrs)})
@@ -4481,9 +4899,10 @@ def api_settings_post():
         save_state(state)
     if "check_unused_images" in data and not data["check_unused_images"]:
         for host in load_hosts():     # remote hosts keep their own copy
-            hs = load_host_state(host["id"])
-            if hs.pop("unused_images", None) is not None:
-                save_host_state(host["id"], hs)
+            with _state_lock:
+                hs = load_host_state(host["id"])
+                if hs.pop("unused_images", None) is not None:
+                    save_host_state(host["id"], hs)
     if "check_schedule" in data:
         _reschedule_check()  # outside the lock — _build_check_trigger takes it too
     return jsonify({"ok": True, "next_check": _next_check_time()})
@@ -4536,6 +4955,7 @@ def _holders_by_image(client, host_id: str) -> dict[str, list[dict]]:
     expires or is removed, its image becomes reclaimable.
     """
     rollbacks = _rollbacks_for_host(host_id)
+    by_name = {_backup_name(n, rec): rec for n, rec in rollbacks.items()}
     holders: dict[str, list[dict]] = {}
     for c in client.containers.list(all=True):
         attrs = c.attrs or {}
@@ -4543,7 +4963,7 @@ def _holders_by_image(client, host_id: str) -> dict[str, list[dict]]:
         if not image_id:
             continue
         name = c.name or ""
-        record = rollbacks.get(name[:-4]) if name.endswith("_old") else None
+        record = by_name.get(name)
         holders.setdefault(image_id, []).append({
             "name": name,
             "state": (attrs.get("State") or {}).get("Status") or "unknown",
@@ -4610,7 +5030,7 @@ def _prune_skip(client, exc, rollbacks: dict | None = None) -> dict:
             name = client.containers.get(cid).name
         except Exception:
             name = cid[:12]
-        backup = name.endswith("_old") and name[:-4] in (rollbacks or {})
+        backup = any(name == _backup_name(n, rec) for n, rec in (rollbacks or {}).items())
         return {"kind": "container", "state": state, "name": name, "backup": backup,
                 "reason": f"still used by {state} container '{name}'"}
     if "dependent child images" in explanation:
@@ -4797,9 +5217,10 @@ def api_defer(name):
             state["deferred"][name] = {"until": until}
             save_state(state)
     else:
-        hs = load_host_state(host_id)
-        hs.setdefault("deferred", {})[name] = {"until": until}
-        save_host_state(host_id, hs)
+        with _state_lock:
+            hs = load_host_state(host_id)
+            hs.setdefault("deferred", {})[name] = {"until": until}
+            save_host_state(host_id, hs)
     return jsonify({"ok": True, "until": until})
 
 
@@ -4812,9 +5233,10 @@ def api_undefer(name):
             state["deferred"].pop(name, None)
             save_state(state)
     else:
-        hs = load_host_state(host_id)
-        hs.get("deferred", {}).pop(name, None)
-        save_host_state(host_id, hs)
+        with _state_lock:
+            hs = load_host_state(host_id)
+            hs.get("deferred", {}).pop(name, None)
+            save_host_state(host_id, hs)
     return jsonify({"ok": True})
 
 
@@ -4901,12 +5323,13 @@ def api_set_changelog_url(name):
                 state.setdefault("changelog_urls", {}).pop(name, None)
             save_state(state)
     else:
-        hs = load_host_state(host_id)
-        if url:
-            hs.setdefault("changelog_urls", {})[name] = url
-        else:
-            hs.setdefault("changelog_urls", {}).pop(name, None)
-        save_host_state(host_id, hs)
+        with _state_lock:
+            hs = load_host_state(host_id)
+            if url:
+                hs.setdefault("changelog_urls", {})[name] = url
+            else:
+                hs.setdefault("changelog_urls", {}).pop(name, None)
+            save_host_state(host_id, hs)
     return jsonify({"ok": True})
 
 
@@ -5205,47 +5628,79 @@ def watch_docker_socket() -> None:
         time.sleep(SOCKET_WATCH_INTERVAL)
 
 
+def _find_container(client, name):
+    try:
+        return client.containers.get(name)
+    except docker.errors.NotFound:
+        return None
+
+
+def _recover_operation(client, name, marker, *, persist=True):
+    """Restore a parked original, never evict a service just because of its name."""
+    park = marker["park"]
+    if not re.fullmatch(re.escape(name) + r"(?:_rollingback|(?:_[0-9a-f]{16})?_old)", park):
+        raise ValueError("Unexpected parking name")
+    if _helper_alive(client, marker):
+        return  # The replacement updater boots while its helper is verifying it.
+    original = _find_container(client, name)
+    if original is None or original.id != marker["id"]:
+        parked = _find_container(client, park)
+        if parked is None or parked.id != marker["id"]:
+            raise ValueError("Original container is missing or has a different ID")
+        if original is not None:
+            if original.status != "created" or not _belongs_to_operation(original, marker):
+                print(f"[recover] {name} is occupied. Review it in Backups.")
+                return
+            # A created, never-started replacement with the exact operation label.
+            original.remove()
+        parked.rename(name)
+        original = parked
+    client.api.update_container(original.id, restart_policy=marker["policy"])
+    if marker["running"] and original.status in ("exited", "created"):
+        original.start()
+    if marker.get("previous_id"):
+        previous = _find_container(client, park)
+        if previous is None:
+            previous = client.containers.get(marker["previous_name"])
+            if previous.id != marker["previous_id"]:
+                raise ValueError("Previous backup identity changed")
+            previous.rename(park)
+        elif previous.id != marker["previous_id"]:
+            raise ValueError("Backup name is occupied")
+    if persist:
+        _finish_recovery(name, marker)
+    print(f"[recover] Restored {name} after interrupted operation")
+
+
+def _finish_recovery(name, marker):
+    with _state_lock:
+        state = load_state()
+        if state.get("pending_operations", {}).get(name) != marker:
+            return
+        state["pending_operations"].pop(name)
+        if marker.get("self_update"):
+            if marker.get("prior"):
+                state.setdefault("rollbacks", {})[name] = marker["prior"]
+            else:
+                state.get("rollbacks", {}).pop(name, None)
+        save_state(state)
+
+
 def recover_interrupted_operations() -> None:
-    """On startup, reconcile any '<name>_old' containers left behind by an update
-    or rollback that was interrupted (e.g. docker-updater itself was restarted
-    mid-operation). Local host only. Goal: never leave a managed service down or
-    half-updated. The '_old' naming convention is the signal an op was in flight."""
+    """Only recover interrupted local operations with a matching saved identity."""
     try:
         client = docker.from_env()
     except Exception as e:
         print(f"[recover] Docker unavailable, skipping recovery: {e}")
         return
 
-    # A rollback parks the outgoing container as '<name>_rollingback' while it
-    # promotes the backup. If we died in that window nothing is serving the real
-    # name, and a scan for '_old' alone would not see it — so put the parked
-    # container back. Only ever acts when the real name is genuinely free, so it
-    # cannot fight a container that is already serving.
-    try:
-        parked = [c for c in client.containers.list(all=True)
-                  if c.name.endswith("_rollingback")]
-    except Exception as e:
-        print(f"[recover] Could not list containers: {e}")
-        parked = []
-    for _p in parked:
-        _base = _p.name[: -len("_rollingback")]
+    with _state_lock:
+        pending = dict(load_state().get("pending_operations", {}))
+    for name, marker in pending.items():
         try:
-            client.containers.get(_base)
-            print(f"[recover] '{_base}' is present; leaving '{_p.name}' for the "
-                  f"Backups tab / operator review")
-            continue
-        except docker.errors.NotFound:
-            pass
-        except Exception as e:
-            print(f"[recover] Could not check '{_base}': {e}; leaving '{_p.name}' alone")
-            continue
-        try:
-            _p.rename(_base)
-            _p.start()
-            print(f"[recover] Restored '{_base}' from an interrupted rollback")
-        except Exception as e:
-            print(f"[recover] CRITICAL: could not restore '{_base}' from "
-                  f"'{_p.name}': {e}")
+            _recover_operation(client, name, marker)
+        except Exception as exc:
+            print(f"[recover] Manual review required for {name}: {exc}")
 
     # A Compose-safe backup copy that never became the backup (docker-updater was
     # stopped mid-update). Only copies old enough that no update can still be
@@ -5254,104 +5709,31 @@ def recover_interrupted_operations() -> None:
         for _c in client.containers.list(all=True):
             if not (_c.name or "").endswith(_BACKUP_TMP_SUFFIX):
                 continue
-            if not (_c.labels or {}).get(_BACKUP_OF_LABEL):
+            owner = (_c.labels or {}).get(_BACKUP_OF_LABEL)
+            if not owner or not re.fullmatch(re.escape(owner) + r"(?:_[0-9a-f]{16})?_oldtmp", _c.name or ""):
                 continue
             try:
                 _born = datetime.datetime.strptime(
                     (_c.attrs.get("Created") or "")[:19], "%Y-%m-%dT%H:%M:%S")
             except ValueError:
                 continue
-            if datetime.datetime.utcnow() - _born > _BACKUP_TMP_MAX_AGE:
-                _c.remove(force=True)
+            if (_c.status in ("created", "exited")
+                    and datetime.datetime.utcnow() - _born > _BACKUP_TMP_MAX_AGE):
+                _c.remove()
                 print(f"[recover] Removed unfinished backup copy '{_c.name}'")
     except Exception as e:
         print(f"[recover] Could not tidy backup copies: {e}")
-
-    try:
-        olds = [c for c in client.containers.list(all=True) if c.name.endswith("_old")]
-    except Exception as e:
-        print(f"[recover] Could not list containers: {e}")
-        return
-    if not olds:
-        return
-
-    now = datetime.datetime.utcnow()
-    now_iso = now.isoformat() + "Z"
-    with _state_lock:
-        state = load_state()
-    backup_enabled = state.get("backup_enabled", False)
-    backup_hours   = int(state.get("backup_hours", 24))
-    rollbacks      = state.setdefault("rollbacks", {})
-    history        = state.setdefault("history", [])
-    changed = False
-
-    for old in olds:
-        base = old.name[:-4]  # strip "_old"
-        try:
-            try:
-                primary = client.containers.get(base)
-            except docker.errors.NotFound:
-                primary = None
-            rb = rollbacks.get(base)
-            rb_valid = bool(rb and rb.get("expires_at", "") > now_iso)
-
-            if primary is not None and primary.status == "running":
-                # New version is up and healthy.
-                if rb_valid:
-                    continue  # normal retained backup -- leave alone
-                if backup_enabled:
-                    rollbacks[base] = {
-                        "backed_up_at": now_iso,
-                        "expires_at": (now + datetime.timedelta(hours=backup_hours)).isoformat() + "Z",
-                    }
-                    changed = True
-                    print(f"[recover] Adopted orphan backup '{old.name}' (primary running, no valid state entry)")
-                else:
-                    old.remove(force=True)
-                    rollbacks.pop(base, None)
-                    changed = True
-                    print(f"[recover] Removed orphan backup '{old.name}' (retention off)")
-                continue
-
-            # Primary missing or not running: restore the known-good previous version.
-            if primary is not None:
-                print(f"[recover] Removing half-created/stopped '{base}' (status={primary.status})")
-                try:
-                    primary.remove(force=True)
-                except Exception as e:
-                    print(f"[recover] Could not remove '{base}': {e}; skipping")
-                    continue
-            old.rename(base)
-            _restored = client.containers.get(base)
-            try:
-                _orig = rollbacks.get(base, {}).get("restart_policy", {"Name": "unless-stopped"})
-                client.api.update_container(_restored.id, restart_policy=_orig)
-            except Exception:
-                pass
-            _restored.start()
-            rollbacks.pop(base, None)
-            history.insert(0, {
-                "container": base, "image": "↩ recovered",
-                "updated_at": now_iso, "status": "success", "host_id": "local",
-            })
-            changed = True
-            print(f"[recover] Restored '{base}' from an interrupted operation")
-        except Exception as e:
-            print(f"[recover] Failed to recover '{old.name}': {e}")
-
-    if changed:
-        state["history"] = history[:50]
-        with _state_lock:
-            save_state(state)
-    print(f"[recover] Scan complete -- examined {len(olds)} backup container(s).")
 
 
 if __name__ == "__main__":
     # Self-update helper mode — runs inside a temporary helper container that
     # was spawned by apply_update when docker-updater updated itself.
     # Must be checked before any other startup code.
+    if os.environ.get("DOCKER_UPDATER_RECOVERY"):
+        _watch_helper(get_docker_client(), json.loads(os.environ["DOCKER_UPDATER_RECOVERY"]))
+        sys.exit(0)
     if os.environ.get("DOCKER_UPDATER_SELF_UPDATE_SPEC_B64"):
-        _run_self_update_helper()
+        _run_self_update_helper(supervised=True)
         sys.exit(0)
 
     _scheduler = BackgroundScheduler(daemon=True, timezone=TIMEZONE)

@@ -80,7 +80,7 @@ class UpdateRecreateTests(SafetyTestBase):
 
         def _start(_id):
             old.rename("web_old")
-            d.new("web", image_id="sha256:new", status="running", health="healthy")
+            d.new("web", image_id="sha256:new", status="running", health="healthy").id = _id
 
         d.api.start.side_effect = _start
         self._run(self.mod.apply_update, d, "web", "local", reserved=True)
@@ -134,7 +134,7 @@ class SelfUpdateHelperRecreateTests(SafetyTestBase):
         d.api.create_endpoint_config.return_value = {}
 
         def _start(_id):
-            d.new("web", image_id="sha256:new", status="running", health="healthy")
+            d.new("web", image_id="sha256:new", status="running", health="healthy").id = _id
 
         d.api.start.side_effect = _start
         spec = {"name": "web", "image": "img:latest", "cfg": dict(CONFIG),
@@ -143,6 +143,8 @@ class SelfUpdateHelperRecreateTests(SafetyTestBase):
                base64.b64encode(json.dumps(spec).encode()).decode()}
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(mod, "get_docker_client", return_value=d), \
+             mock.patch.object(mod, "load_state", return_value=self.state), \
+             mock.patch.object(mod, "save_state"), \
              mock.patch.object(mod, "_helper_reserve_backup"), \
              mock.patch.object(mod, "_helper_write_state"), \
              mock.patch.object(mod, "_container_is_up", return_value=(True, True, "healthy")), \

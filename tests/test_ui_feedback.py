@@ -111,5 +111,69 @@ const fetch = async (url, o) => { out.posts.push(JSON.parse(o.body)); };
         self.assertEqual(self.posted("zh-CN"), [{"ui_language": "zh-CN"}])
 
 
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BackupReviewTests(unittest.TestCase):
+    def test_offline_backup_and_interruption_are_counted_and_reviewable(self):
+        out = _run("\n".join(_fn(fn) for fn in (
+            "sysArg", "esc", "renderBackupsPanel", "reviewRecovery", "updateTabCounts")) + """
+const allContainers = [], allHosts = [{id:'local', name:'Local', pending_recovery:['web'],
+  offline_backups:[{name:'parked',image:'image:latest',host_id:'local',host_name:'Local'}]}];
+const multiHost = false, allImages = null, allSystem = null, currentTab = 'update';
+const sysPendingCount = () => 0;
+el('tab-images').style = {};
+el('tab-system').style = {};
+const fetchStatus = async () => {out.refreshed = true;};
+const showConfirm = async () => true;
+const fetch = async (url, opts) => {
+  if (opts.method === 'POST') out.posts.push([url, JSON.parse(opts.body)]);
+  return {ok:true,json:async () => ({current:'new',original:'old'})};
+};
+(async () => {
+  renderBackupsPanel();
+  updateTabCounts(allContainers, allHosts);
+  out.html = el('backups-panel').innerHTML;
+  out.count = el('tab-count-backups').textContent;
+  await reviewRecovery('web');
+  console.log(JSON.stringify(out));
+})();
+""")
+        self.assertEqual(out["count"], 2)
+        self.assertIn("parked", out["html"])
+        self.assertNotIn("openCtrLogs", out["html"])
+        self.assertIn("btn.recovery", out["html"])
+        self.assertEqual(out["posts"], [["/api/recovery/web", {"current": "new", "original": "old"}]])
+        self.assertTrue(out["refreshed"])
+
+    def test_review_shows_no_destructive_controls_and_only_binds_on_confirmation(self):
+        out = _run("\n".join(_fn(fn) for fn in ("sysArg", "esc", "renderBackupsPanel", "reviewBackup")) + """
+const allHosts = [{id: 'storage', name: 'Storage & Media', backup_reviews: ['web']}];
+const allContainers = [];
+const fetchStatus = async () => {out.refresh = true;};
+let accept = false;
+const showConfirm = async () => accept;
+const fetch = async (url, opts) => {
+  if (opts.method === 'POST') out.posts.push([url, JSON.parse(opts.body)]);
+  return {ok: true, json: async () => ({container_id: 'id-1', image: 'image:tag'})};
+};
+(async () => {
+  renderBackupsPanel();
+  out.panel = el('backups-panel').innerHTML;
+  await reviewBackup('web', 'storage', 'Storage & Media');
+  out.cancelled = out.posts.length;
+  accept = true;
+  await reviewBackup('web', 'storage', 'Storage & Media');
+  console.log(JSON.stringify(out));
+})();
+""")
+        self.assertIn("web_old · Storage &amp; Media", out["panel"])
+        self.assertIn("btn.review_backup", out["panel"])
+        self.assertNotIn("confirmDeleteBackup", out["panel"])
+        self.assertNotIn("confirmRollback", out["panel"])
+        self.assertEqual(out["cancelled"], 0)
+        self.assertEqual(out["posts"], [["/api/backup/web/review?host=storage", {"container_id": "id-1"}]])
+        self.assertTrue(out["refresh"])
+
+
 if __name__ == "__main__":
     unittest.main()

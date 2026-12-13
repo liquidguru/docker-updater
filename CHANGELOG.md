@@ -2,6 +2,31 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.3.0] — 2026-12-13
+
+### Before you upgrade
+- Let any running update or rollback finish first. Startup recovery now acts only on operations that 2.3.0 recorded itself.
+- Don't restart Docker or the host while docker-updater is updating itself. If that happens and it doesn't come back, rename `docker-updater_old` to `docker-updater`, set its restart policy again and start it.
+- A backup made by an earlier version may need **Backups → Review backup** before you can roll it back. Compose backup copies on the local host are recognised automatically. On remote hosts, review them to get the Rollback button back.
+- A `{name}_old` container that docker-updater can't verify is no longer removed automatically, and it blocks updates to that service. Review it in Backups, or check it in Docker and remove it yourself.
+
+### Fixed
+- **Backups → Review recovery** lets you retry local recovery or accept a running replacement after checking its ID. Recovery handles lost Docker create responses using an operation label.
+- Self-updates use a temporary watcher to recover from helper exits and can leave an unverified legacy backup untouched.
+- Compose rollback copies omit Compose labels. An occupied temporary name no longer blocks creation of a separate copy.
+- Backups remain visible for stopped services. Remote scans preserve backup confirmations made during the scan.
+- Updates now prepare settings before stopping the service and attempt recovery if stopping or renaming fails. A verified previous backup survives a failed update.
+- Startup recovery checks the recorded operation and container ID. Restarting the updater no longer replaces a deliberately stopped service with a retained backup.
+- Backup cleanup and rollback verify ownership. Use **Review backup** to confirm an older container’s Docker ID before enabling rollback and cleanup.
+- Failed replacements that Docker cannot remove can be moved aside to restore service. Unresolved local operations keep their recovery records across restarts.
+- Rollbacks now respect the configured backup retention window on local and remote hosts.
+- Reload, Back and Forward restore the dashboard tab. Disabled optional tabs fall back to Updates.
+- Tab counts and grey badges have stronger contrast. The DSM notice uses singular and plural wording and expands to show package names with a click, tap or keyboard.
+
+### Changed
+- Rolling back a Compose service is now refused, leaving it running, if a Compose-safe copy of the current container can't be prepared.
+- The Docker image publishing workflow now requires the automated tests and JavaScript syntax check to pass.
+
 ## [2.2.6] — 2026-12-13
 
 ### Fixed

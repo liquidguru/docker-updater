@@ -84,7 +84,7 @@
   .tab { padding:6px 14px; border-radius:6px 6px 0 0; cursor:pointer; font-size:13px; color:var(--muted); border:1px solid transparent; border-bottom:none; background:transparent; position:relative; bottom:-1px; white-space:nowrap; flex-shrink:0; }
   .tab:hover { color:var(--text); background:var(--surface2); }
   .tab.active { color:var(--text); background:var(--bg); border-color:var(--border); }
-  .tab .badge { display:inline-block; background:var(--surface2); border-radius:10px; padding:0 6px; font-size:11px; margin-left:4px; color:var(--muted); }
+  .tab .badge { display:inline-block; background:var(--surface2); border-radius:10px; padding:0 6px; font-size:12px; margin-left:4px; font-weight:600; color:var(--text); }
   .tab.active .badge { background:var(--border); }
 
   main { max-width:960px; margin:0 auto; padding:20px 24px 60px; }
@@ -140,6 +140,9 @@
   .sys-sub { color:var(--muted); font-size:12px; }
   .sys-banner { font-size:13px; border-radius:8px; padding:9px 14px; margin-bottom:10px; border:1px solid var(--border); background:var(--surface); display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   .sys-banner.warn { border-color:color-mix(in srgb, var(--orange) 40%, transparent); background:color-mix(in srgb, var(--orange) 9%, transparent); }
+  details.sys-banner { display:block; overflow-wrap:anywhere; }
+  details.sys-banner summary { cursor:pointer; }
+  details.sys-banner ul { margin:8px 0 0 20px; }
   .sys-banner.bad  { border-color:color-mix(in srgb, var(--red) 40%, transparent); background:color-mix(in srgb, var(--red) 9%, transparent); }
   .sys-log-head { display:flex; align-items:center; justify-content:space-between; margin-top:10px; }
   .sys-log-head + .sys-log { margin-top:4px; }
@@ -150,7 +153,7 @@
   .sys-form input { padding:7px 10px; border:1px solid var(--border); border-radius:6px; background:var(--input-bg,var(--bg)); color:var(--fg); font-size:13px; }
   .card-actions { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
 
-  .host-chip { display:inline-flex; align-items:center; gap:3px; background:var(--surface2); border:1px solid var(--border); border-radius:10px; padding:1px 7px; font-size:10px; color:var(--muted); white-space:nowrap; }
+  .host-chip { display:inline-flex; align-items:center; gap:3px; background:var(--surface2); border:1px solid var(--border); border-radius:10px; padding:1px 7px; font-size:12px; font-weight:600; color:var(--text); white-space:nowrap; }
   .host-chip.online  { border-color:color-mix(in srgb, var(--green) 30%, transparent); color:var(--green); }
   .host-chip.offline { border-color:color-mix(in srgb, var(--red) 30%, transparent); color:var(--red); }
   .compose-chip { display:inline-flex; align-items:center; gap:3px; background:var(--surface2); border:1px solid color-mix(in srgb, var(--purple) 30%, transparent); border-radius:10px; padding:1px 7px; font-size:10px; color:var(--purple); white-space:nowrap; }
@@ -162,7 +165,7 @@
   .badge-update   { background:color-mix(in srgb, var(--orange) 15%, transparent); color:var(--orange); border:1px solid color-mix(in srgb, var(--orange) 30%, transparent); }
   .badge-ok       { background:color-mix(in srgb, var(--green) 12%, transparent);  color:var(--green);  border:1px solid color-mix(in srgb, var(--green) 25%, transparent); }
   .badge-deferred { background:color-mix(in srgb, var(--blue) 12%, transparent); color:var(--blue);   border:1px solid color-mix(in srgb, var(--blue) 25%, transparent); }
-  .badge-unknown  { background:color-mix(in srgb, var(--muted) 10%, transparent); color:var(--muted);  border:1px solid var(--border); }
+  .badge-unknown  { background:color-mix(in srgb, var(--muted) 10%, transparent); font-weight:600; color:var(--text);  border:1px solid var(--border); }
   .badge-beta     { background:color-mix(in srgb, var(--accent, var(--purple)) 12%, transparent); color:var(--accent, var(--purple)); border:1px solid color-mix(in srgb, var(--accent, var(--purple)) 35%, transparent); margin-left:8px; vertical-align:middle; text-transform:uppercase; }
   .badge-updating { background:color-mix(in srgb, var(--purple) 15%, transparent); color:var(--purple); border:1px solid color-mix(in srgb, var(--purple) 30%, transparent); }
 
@@ -236,7 +239,7 @@
   .release:last-child { border-bottom:none; }
   .release-header { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
   .release-name { font-weight:600; font-size:14px; }
-  .release-tag { font-family:monospace; font-size:11px; color:var(--muted); background:var(--surface2); border:1px solid var(--border); border-radius:4px; padding:1px 6px; }
+  .release-tag { font-family:monospace; font-size:12px; font-weight:600; color:var(--text); background:var(--surface2); border:1px solid var(--border); border-radius:4px; padding:1px 6px; }
   .release-date { font-size:11px; color:var(--muted); margin-left:auto; white-space:nowrap; }
   .release-prerelease { font-size:11px; color:var(--orange); background:color-mix(in srgb, var(--orange) 12%, transparent); border:1px solid color-mix(in srgb, var(--orange) 30%, transparent); border-radius:4px; padding:1px 6px; }
   .release-body { font-size:13px; line-height:1.65; color:var(--text); white-space:pre-wrap; word-break:break-word; }
@@ -744,7 +747,14 @@
     }
     if (ro && m.status === 'online') {
       banners.push(`<div class="sys-banner">${t(dsm ? 'sys.dsm_readonly' : 'sys.win_readonly')}</div>`);
-      if ((info.unchecked || []).length) banners.push(`<div class="sys-banner warn" title="${esc(info.unchecked.join(', '))}">${esc(t('sys.dsm_unchecked', {n: info.unchecked.length}))}</div>`);
+      if (info.unchecked?.length) {
+        const count = info.unchecked.length;
+        const message = t(count === 1 ? 'sys.dsm_unchecked_one' : 'sys.dsm_unchecked', {n: count});
+        banners.push(`<details class="sys-banner warn" data-packages="${id}">
+          <summary>${esc(message)}</summary>
+          <ul>${info.unchecked.map(pkg => `<li>${esc(pkg)}</li>`).join('')}</ul>
+        </details>`);
+      }
       if (info.stale) banners.push(`<div class="sys-banner warn">⚠️ ${esc(t(dsm ? 'sys.dsm_stale' : 'sys.win_stale'))}</div>`);
     }
     if ((info.services_need_restart || []).length) {
@@ -823,7 +833,14 @@
     // Only the machine cards are redrawn on each poll — the add form keeps what is being typed.
     if (!document.getElementById('sys-cards')) panel.innerHTML = '<div id="sys-cards"></div><div id="sys-form"></div>';
     const machines = allSystem || [];
-    document.getElementById('sys-cards').innerHTML = systemPanelHtml(machines, sysLogs, allSystemOpen);
+    const cards = document.getElementById('sys-cards');
+    const open = new Set([...cards.querySelectorAll('details[open]')].map(el => el.dataset.packages));
+    const focused = document.activeElement?.closest('details[data-packages]')?.dataset.packages;
+    cards.innerHTML = systemPanelHtml(machines, sysLogs, allSystemOpen);
+    cards.querySelectorAll('details[data-packages]').forEach(el => {
+      el.open = open.has(el.dataset.packages);
+      if (focused === el.dataset.packages) el.querySelector('summary').focus({preventScroll: true});
+    });
     const form = document.getElementById('sys-form');
     const sig = machines.map(m => m.id + m.name).join('|');
     if (form.dataset.sig !== sig) {
@@ -956,27 +973,85 @@
     fetchStatus();
   }
 
+  async function reviewRecovery(name) {
+    const url = '/api/recovery/' + encodeURIComponent(name);
+    try {
+      const info = await fetch(url, {cache: 'no-store'});
+      const review = await info.json();
+      if (!info.ok) throw new Error(review.error);
+      const message = review.retry
+        ? t('confirm.retry_recovery', {name, id: review.original})
+        : t('confirm.accept_recovery', {name, id: review.current, original: review.original,
+            parked: review.park, previous: review.previous || '—'});
+      if (!(await showConfirm(message, t('btn.recovery')))) return;
+      const result = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(review)});
+      if (!result.ok) throw new Error((await result.json()).error);
+      await fetchStatus();
+    } catch (err) {
+      await showAlert(err.message);
+    }
+  }
+
+  async function reviewBackup(name, hostId, hostName) {
+    const url = '/api/backup/' + encodeURIComponent(name) + '/review?host=' + encodeURIComponent(hostId);
+    try {
+      const info = await fetch(url, {cache: 'no-store'});
+      const backup = await info.json();
+      if (!info.ok) throw new Error(backup.error);
+      const msg = t('confirm.review_backup', {host: hostName, name: backup.backup_name || name + '_old', image: backup.image, id: backup.container_id});
+      if (!(await showConfirm(msg, t('btn.review_backup')))) return;
+      const result = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({container_id: backup.container_id})});
+      if (!result.ok) throw new Error((await result.json()).error);
+      await fetchStatus();
+    } catch (err) {
+      await showAlert(err.message);
+    }
+  }
+
   function renderBackupsPanel() {
     const panel = document.getElementById('backups-panel');
-    const backed = allContainers.filter(c => c.has_rollback);
-    if (!backed.length) {
+    const backed = allContainers.filter(c => c.has_rollback)
+      .concat(allHosts.flatMap(h => (h.offline_backups || []).map(c => ({...c, offlineBackup: true}))));
+    const interrupted = allHosts.flatMap(h => (h.pending_recovery || []).map(name =>
+      `<div class="container-card status-unknown">
+        <div class="card-info">
+          <div class="card-name">${esc(name)} · ${esc(h.name)}</div>
+          <div class="card-meta">${t('card.interrupted')}</div>
+        </div>
+        <div class="card-actions">
+          <button class="btn-secondary btn-sm" onclick="reviewRecovery(${sysArg(name)})">${t('btn.recovery')}</button>
+        </div>
+      </div>`));
+    const reviews = allHosts.flatMap(h => (h.backup_reviews || []).map(name =>
+      `<div class="container-card status-unknown">
+        <div class="card-info">
+          <div class="card-name">${esc(h.review_names?.[name] || name + '_old')} · ${esc(h.name)}</div>
+          <div class="card-meta">${t('card.review_backup')}</div>
+        </div>
+        <div class="card-actions">
+          <button class="btn-secondary btn-sm" onclick="reviewBackup(${sysArg(name)}, ${sysArg(h.id)}, ${sysArg(h.name)})">${t('btn.review_backup')}</button>
+        </div>
+      </div>`));
+    if (!backed.length && !reviews.length && !interrupted.length) {
       panel.innerHTML = `<div class="empty"><span class="emoji">💾</span><strong>${t("empty.backups_title")}</strong><p style="margin-top:6px">${t("empty.backups_desc")}</p></div>`;
       return;
     }
-    panel.innerHTML = backed.map(c => {
+    panel.innerHTML = interrupted.join('') + reviews.join('') + backed.map(c => {
       const exp = c.rollback_expires ? t('card.expires', {when: timeUntil(c.rollback_expires)}) : '';
       const hostChip = multiHost ? `<span class="host-chip">${esc(c.host_id === 'local' ? t('hosts.local') : c.host_name)}</span>` : '';
       return `<div class="container-card status-ok" style="border-left-color:var(--purple)">
         <div class="card-info">
           <div class="card-name">${esc(c.name)}</div>
           <div class="card-image" title="${esc(c.image)}">${esc(c.image)}</div>
-          <div class="card-meta">${exp}${hostChip ? `<span>·</span>${hostChip}` : ''}</div>
+          <div class="card-meta">${c.offlineBackup ? esc(t('card.offline_backup')) + ' · ' : ''}${exp}${hostChip ? `<span>·</span>${hostChip}` : ''}</div>
         </div>
         <div class="card-actions">
           <span class="badge-rollback">${t("badge.backup")}</span>
           <button class="btn-secondary btn-sm" onclick="confirmRollback('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.rollback')}</button>
           <button class="btn-danger btn-sm" onclick="confirmDeleteBackup('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.delete_backup')}</button>
-          <button class="btn-ghost btn-sm" onclick="openCtrLogs('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.logs')}</button>
+          ${c.offlineBackup ? '' : `<button class="btn-ghost btn-sm" onclick="openCtrLogs(${sysArg(c.name)},${sysArg(c.host_id)})">${t('btn.logs')}</button>`}
         </div>
       </div>`;
     }).join('');
@@ -1726,6 +1801,10 @@
 
   function renderAll(data) {
     updateTabCounts(allContainers, allHosts);
+    if (!tabsReady) {
+      tabsReady = true;
+      restoreTab();
+    }
     if (currentTab === 'hosts') {
       renderHostsPanel();
     } else if (currentTab === 'backups') {
@@ -1747,7 +1826,9 @@
   function updateTabCounts(containers, hosts) {
     const counts = { update:0, deferred:0, ok:0, unknown:0 };
     containers.forEach(c => { if (c.status in counts) counts[c.status]++; });
-    const backupCount = containers.filter(c => c.has_rollback).length;
+    const backupCount = containers.filter(c => c.has_rollback).length
+      + hosts.reduce((total, h) => total + (h.backup_reviews || []).length
+          + (h.pending_recovery || []).length + (h.offline_backups || []).length, 0);
     document.getElementById('tab-count-backups').textContent  = backupCount;
     document.getElementById('tab-count-update').textContent   = counts.update;
     document.getElementById('tab-count-deferred').textContent = counts.deferred;
@@ -1759,14 +1840,31 @@
     document.getElementById('tab-images').style.display = allImages ? '' : 'none';
     document.getElementById('tab-count-images').textContent =
       allImages ? allImages.filter(i => i.status === 'update').length : 0;
-    if (!allImages && currentTab === 'images') switchTab('update');
+    if (!allImages && currentTab === 'images') switchTab('update', true);
     // The System tab exists only while the option is on.
     document.getElementById('tab-system').style.display = allSystem ? '' : 'none';
     document.getElementById('tab-count-system').textContent = sysPendingCount(allSystem);
-    if (!allSystem && currentTab === 'system') switchTab('update');
+    if (!allSystem && currentTab === 'system') switchTab('update', true);
   }
 
-  function switchTab(tab) {
+  // Restore only after the first status response tells us which optional tabs exist.
+  let tabsReady = false;
+  function restoreTab() {
+    if (!tabsReady) return;
+    const requested = location.hash.slice(1) || 'update';
+    const visible = [...document.querySelectorAll('.tab')].some(
+      el => el.dataset.tab === requested && el.style.display !== 'none');
+    const tab = visible ? requested : 'update';
+    if (!visible || tab !== currentTab) switchTab(tab, true);
+  }
+  window.addEventListener('hashchange', restoreTab);
+
+  function switchTab(tab, replace = false) {
+    if (replace) {
+      if (location.hash !== '#' + tab) history.replaceState(history.state, '', '#' + tab);
+    } else if (tab !== currentTab || (location.hash && location.hash !== '#' + tab)) {
+      history.pushState(null, '', '#' + tab);
+    }
     currentTab = tab;
     applyCheckBanners();
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
