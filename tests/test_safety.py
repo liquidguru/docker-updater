@@ -1163,7 +1163,8 @@ class HelperContainerFilterTests(SafetyTestBase):
         d.new("web")
         d.new("web_rollingback", status="exited")
         d.new("web_old", status="exited")
-        with mock.patch.object(self.mod, "get_local_digest", return_value="sha256:x"), \
+        with mock.patch.object(self.mod, "load_state", return_value=self.state), \
+             mock.patch.object(self.mod, "get_local_digest", return_value="sha256:x"), \
              mock.patch.object(self.mod, "get_remote_digest", return_value="sha256:x"):
             available = self.mod._scan_host(d, "local")
         self.assertIn("web", available)
