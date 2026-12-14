@@ -156,6 +156,7 @@
   .host-chip { display:inline-flex; align-items:center; gap:3px; background:var(--surface2); border:1px solid var(--border); border-radius:10px; padding:1px 7px; font-size:12px; font-weight:600; color:var(--text); white-space:nowrap; }
   .host-chip.online  { border-color:color-mix(in srgb, var(--green) 30%, transparent); color:var(--green); }
   .host-chip.offline { border-color:color-mix(in srgb, var(--red) 30%, transparent); color:var(--red); }
+  .auto-remove-note { display:block; margin-top:4px; font-size:12px; color:var(--orange); }
   .compose-chip { display:inline-flex; align-items:center; gap:3px; background:var(--surface2); border:1px solid color-mix(in srgb, var(--purple) 30%, transparent); border-radius:10px; padding:1px 7px; font-size:10px; color:var(--purple); white-space:nowrap; }
   .size-chip { white-space:nowrap; font-variant-numeric:tabular-nums; }
   .size-chip-dl { color:var(--blue); margin-left:-2px; }
@@ -308,6 +309,11 @@
     .card-meta { gap:6px 10px; }
     .card-meta .sep { display:none; }
   }
+  /* Text on tinted badges and red text reaches 4.5:1 in these two themes. */
+  [data-theme="light"] .badge-ok { color:#116329; }
+  [data-theme="light"] .badge-rollback { color:#6639ba; }
+  [data-theme="nord"] { --red:#eba0a8; --purple:#e0c6dc; }
+  [data-theme="nord"] .badge-ok { color:#bcd4a8; }
 </style>
 </head>
 <body>
@@ -816,11 +822,11 @@
       <a href="#" onclick="sysRemove(${sysArg(m.id)},${sysArg(m.name)});return false" style="margin-left:6px;color:var(--red)">${t('btn.sys_remove')}</a></span>`).join(' ');
     return `<div class="section-title" style="margin-top:20px">${t('sys.add_title')}</div>
       <div class="sys-form">
-        <select id="sys-kind" onchange="sysKindChanged()" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg,var(--bg));color:var(--fg);font-size:13px">
+        <select id="sys-kind" aria-label="${esc(t('sys.add_title'))}" onchange="sysKindChanged()" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg,var(--bg));color:var(--fg);font-size:13px">
           <option value="apt">${t('sys.kind_apt')}</option><option value="dsm">${t('sys.kind_dsm')}</option><option value="windows">${t('sys.kind_win')}</option></select>
-        <input id="sys-name" placeholder="${esc(t('sys.f_name'))}" style="width:150px">
-        <input id="sys-address" placeholder="sysupdate@host.docker.internal" style="width:260px">
-        <input id="sys-port" placeholder="22" style="width:70px" inputmode="numeric">
+        <input id="sys-name" aria-label="${esc(t('sys.f_name'))}" placeholder="${esc(t('sys.f_name'))}" style="width:150px">
+        <input id="sys-address" aria-label="SSH user@host" placeholder="sysupdate@host.docker.internal" style="width:260px">
+        <input id="sys-port" aria-label="SSH port" placeholder="22" style="width:70px" inputmode="numeric">
         <button class="btn-primary btn-sm" onclick="sysAddMachine()">${t('btn.sys_add')}</button>
       </div>
       <div id="sys-form-msg" class="sys-sub" style="margin-top:8px"></div>
@@ -1958,7 +1964,9 @@
       ? `<span class="compose-chip" title="${t('card.compose_title')}">⬡ ${esc(c.compose_project)}</span>`
       : '';
 
-    const showCb = c.status === 'update' && !isUpdating;
+    // A --rm container is deleted the moment it stops, so it is never updated from here.
+    const autoNote = c.auto_remove ? `<span class="auto-remove-note">${esc(t('card.auto_remove'))}</span>` : '';
+    const showCb = c.status === 'update' && !isUpdating && !c.auto_remove;
     const cbHtml = showCb
       ? `<div class="card-cb-wrap"><input type="checkbox" class="card-cb" data-key="${esc(selKey)}" ${isSelected ? 'checked' : ''} onchange="toggleSelect('${esc(selKey)}', this.checked)"></div>`
       : '';
@@ -1989,10 +1997,12 @@
         actions += `<span class="badge-rollback">${t("badge.backup")}</span><button class="btn-secondary btn-sm" onclick="confirmRollback('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.rollback')}</button>`;
       }
       if (c.status === 'update') {
-        actions += `<button class="btn-primary btn-sm" onclick="confirmUpdate('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.update')}</button>
+        if (!c.auto_remove) actions += `<button class="btn-primary btn-sm" onclick="confirmUpdate('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.update')}</button>`;
+        actions += `
                     <button class="btn-secondary btn-sm" onclick="openDefer('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.defer')} ▾</button>`;
       } else if (c.status === 'deferred') {
-        actions += `<button class="btn-secondary btn-sm" onclick="confirmUpdate('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.update_now')}</button>
+        if (!c.auto_remove) actions += `<button class="btn-secondary btn-sm" onclick="confirmUpdate('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.update_now')}</button>`;
+        actions += `
                     <button class="btn-ghost btn-sm" onclick="undefer('${esc(c.name)}','${esc(c.host_id)}')">${t('btn.undefer')}</button>`;
       }
     }
@@ -2005,6 +2015,7 @@
         <div class="card-name">${esc(c.name)}</div>
         <div class="card-image" title="${esc(c.image)}">${esc(c.image)}</div>
         <div class="card-meta">${checkedAt}${sizeChip ? `<span class="sep">·</span>${sizeChip}` : ''}${hostChip ? `<span class="sep">·</span>${hostChip}` : ''}${composeChip ? `<span class="sep">·</span>${composeChip}` : ''}${whatsNew ? `<span class="sep">·</span>${whatsNew}` : ''}</div>
+        ${autoNote}
         ${isUpdating ? pullProgressHtml(selKey) : ''}
       </div>
       <div class="card-actions">${badge}${actions}${logsBtn}</div>
@@ -2103,11 +2114,11 @@
       <div class="add-host-form">
         <div class="form-row">
           <div>
-            <label>${t('hosts.name')}</label>
+            <label for="add-host-name">${t('hosts.name')}</label>
             <input id="add-host-name" type="text" placeholder="VPS 1" />
           </div>
           <div style="flex:2">
-            <label>${t('hosts.url')}</label>
+            <label for="add-host-url">${t('hosts.url')}</label>
             <input id="add-host-url" type="text" placeholder="${t('hosts.url_placeholder')}" />
           </div>
         </div>
@@ -2237,7 +2248,7 @@
 
   function toggleSelectAll(checked) {
     const visible = (currentTab === 'all' ? allContainers : allContainers.filter(c => c.status === currentTab))
-      .filter(c => c.status === 'update' && !c.updating);
+      .filter(c => c.status === 'update' && !c.updating && !c.auto_remove);
     visible.forEach(c => {
       const selKey = `${c.host_id}:${c.name}`;
       checked ? selectedNames.add(selKey) : selectedNames.delete(selKey);
@@ -2249,7 +2260,7 @@
 
   function updateSelectionUI() {
     const visible = (currentTab === 'all' ? allContainers : allContainers.filter(c => c.status === currentTab))
-      .filter(c => c.status === 'update' && !c.updating);
+      .filter(c => c.status === 'update' && !c.updating && !c.auto_remove);
     const toolbar = document.getElementById('select-toolbar');
     if (!visible.length || currentTab === 'hosts') { toolbar.classList.add('hidden'); return; }
     toolbar.classList.remove('hidden');

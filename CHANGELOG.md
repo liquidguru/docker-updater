@@ -2,6 +2,14 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.3.1] — 2026-12-15
+
+### Fixed
+- A container started with `--rm` is no longer stopped by an update or rollback. Docker deletes such a container as soon as it stops, so updating one removed it with nothing to restore. It still shows in the update list, with a note to recreate it yourself.
+- If a container disappears during an update, the log now says so and names the image it was running, instead of pointing to a `_old` container that doesn't exist.
+- An interrupted-operation record for a container that no longer exists is cleared, so it no longer blocks later updates.
+- Add-host and add-machine fields have accessible labels. Some badge and button text has stronger contrast in the Light and Nord themes.
+
 ## [2.3.0] — 2026-12-13
 
 ### Before you upgrade

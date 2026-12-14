@@ -108,6 +108,9 @@ class FakeDocker:
     def _get(self, name):
         if name in self.registry:
             return self.registry[name]
+        found = self.by_id(name)      # Docker accepts an ID as well as a name
+        if found is not None:
+            return found
         raise self.mod.docker.errors.NotFound(f"no such container: {name}")
 
     def _list(self, **_):

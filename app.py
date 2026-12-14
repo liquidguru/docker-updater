@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.3.0"
+APP_VERSION          = "2.3.1"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -712,6 +712,16 @@ def _operation_marker(name, marker):
         save_state(state)
 
 
+def _auto_remove(attrs: dict) -> bool:
+    """Started with `--rm`: Docker deletes the container as soon as it stops, so
+    it cannot be parked, restored or rolled back. Never stop one."""
+    return bool((attrs.get("HostConfig") or {}).get("AutoRemove"))
+
+
+class _OriginalGone(RuntimeError):
+    """The container being replaced no longer exists, so nothing can restore it."""
+
+
 class _Cutover:
     """Hold Docker objects by ID through stop, rename, recreate and verification."""
     def __init__(self, client, name, original, record, emit, *, track=False, rollback=False):
@@ -824,19 +834,14 @@ class _Cutover:
             else:
                 if candidate.id != self.original.id and _belongs_to_operation(candidate, self.marker):
                     self._free_name(candidate.id)
+        gone = False
         if self.stopping:
             try:
-                primary = self.client.containers.get(self.name)
-            except docker.errors.NotFound:
-                self.original.rename(self.name)
-            else:
-                if primary.id != self.original.id:
-                    raise RuntimeError(f"{self.name} is occupied; check {self.park}")
-            try:
-                self.client.api.update_container(self.original.id, restart_policy=self.policy)
-            finally:
-                if self.was_running:
-                    self.original.start()
+                self._restart_original()
+            except Exception as exc:
+                gone = self._original_gone(exc)
+                if not gone:
+                    raise
         if self.previous is not None:
             try:
                 occupant = self.client.containers.get(self.park)
@@ -846,6 +851,32 @@ class _Cutover:
                 if occupant.id != self.previous.id:
                     raise RuntimeError(f"Cannot restore previous backup {self.previous.id} to {self.park}")
         self.clear()
+        if gone:
+            raise _OriginalGone(
+                f"The old '{self.name}' container no longer exists, so it cannot be restored. "
+                f"Recreate it from image {self.original.attrs.get('Image') or '(unknown)'}.")
+
+    def _restart_original(self):
+        try:
+            primary = self.client.containers.get(self.name)
+        except docker.errors.NotFound:
+            self.original.rename(self.name)
+        else:
+            if primary.id != self.original.id:
+                raise RuntimeError(f"{self.name} is occupied; check {self.park}")
+        try:
+            self.client.api.update_container(self.original.id, restart_policy=self.policy)
+        finally:
+            if self.was_running:
+                self.original.start()
+
+    def _original_gone(self, exc) -> bool:
+        if "marked for removal" in str(exc):
+            return True
+        try:
+            return _find_container(self.client, self.original.id) is None
+        except Exception:
+            return False   # cannot tell, so keep the record
 
     def clear(self):
         if self.marked:
@@ -2165,6 +2196,7 @@ def _scan_host(client, host_id: str) -> dict:
                 "checked_at": None,
                 "compose_project": (container.labels or {}).get("com.docker.compose.project"),
                 "image_size": get_local_image_size(container),
+                "auto_remove": _auto_remove(container.attrs),
             }
 
         if _is_digest_pinned(image_name):
@@ -2237,6 +2269,7 @@ def _scan_host(client, host_id: str) -> dict:
                 "download_size": download_size,
                 "layers_total": layers_total,
                 "layers_present": layers_present,
+                "auto_remove": _auto_remove(container.attrs),
             }
     return available
 
@@ -3367,6 +3400,10 @@ def apply_update(container_name: str, host_id: str = "local",
         nets        = attrs["NetworkSettings"]["Networks"]
         image_name  = cfg.get("Image", "?")
         old_image_id = attrs.get("Image")
+        if _auto_remove(attrs):
+            emit(f"'{container_name}' was started with --rm, so Docker would delete it as soon "
+                 "as it stopped. It has not been touched. Recreate it yourself to update it.")
+            raise RuntimeError("not updated: started with --rm (auto-remove)")
         # Read now, while the old image can still be looked up (issue #40).
         _hc_override = _own_healthcheck(client, cfg, old_image_id)
 
@@ -3624,6 +3661,8 @@ def apply_update(container_name: str, host_id: str = "local",
                 cutover.restore(new_c)
                 emit("  Rollback successful — previous container restored." if touched
                      else f"  '{container_name}' was not stopped or changed.")
+            except _OriginalGone as gone:
+                emit(f"  {gone}")
             except Exception as rb_err:
                 emit(f"  Manual intervention required: {rb_err}. Check '{old_name}'.")
             raise
@@ -3798,6 +3837,9 @@ def apply_rollback(container_name: str, host_id: str = "local",
         except docker.errors.NotFound:
             emit("  Current container not found, continuing...")
         else:
+            if _auto_remove(current.attrs):
+                raise RuntimeError(f"'{container_name}' was started with --rm; stopping it would delete "
+                                   "it, so it has not been touched.")
             cfg = current.attrs["Config"]
             if _compose_project(cfg):
                 outgoing_copy = _create_backup_clone(
@@ -4369,6 +4411,7 @@ def api_status():
                 "has_rollback": has_rollback,
                 "rollback_expires": rb.get("expires_at") if has_rollback else None,
                 "compose_project": _compose,
+                "auto_remove": _auto_remove(container.attrs),
                 "image_size": get_local_image_size(container),
                 "remote_size": info.get("remote_size") if status in ("update", "deferred") else None,
                 "download_size": info.get("download_size") if status in ("update", "deferred") else None,
@@ -4476,6 +4519,7 @@ def api_status():
                 "has_changelog": bool(_h_cl_override),
                 "changelog_url": _h_cl_override,
                 "compose_project": cinfo.get("compose_project"),
+                "auto_remove": bool(cinfo.get("auto_remove")),
                 "image_size": cinfo.get("image_size"),
                 "remote_size": cinfo.get("remote_size") if cstatus in ("update", "deferred") else None,
                 "download_size": cinfo.get("download_size") if cstatus in ("update", "deferred") else None,
@@ -5643,6 +5687,14 @@ def _recover_operation(client, name, marker, *, persist=True):
     if _helper_alive(client, marker):
         return  # The replacement updater boots while its helper is verifying it.
     original = _find_container(client, name)
+    if (original is None or original.id != marker["id"]) and _find_container(client, marker["id"]) is None:
+        # Deleted outside our control (or by --rm). Keeping the record would block
+        # this name for ever; only an earlier backup may still need putting back.
+        print(f"[recover] {name}: the original container no longer exists; nothing to restore.")
+        _restore_previous_backup(client, park, marker)
+        if persist:
+            _finish_recovery(name, marker)
+        return
     if original is None or original.id != marker["id"]:
         parked = _find_container(client, park)
         if parked is None or parked.id != marker["id"]:
@@ -5658,18 +5710,23 @@ def _recover_operation(client, name, marker, *, persist=True):
     client.api.update_container(original.id, restart_policy=marker["policy"])
     if marker["running"] and original.status in ("exited", "created"):
         original.start()
-    if marker.get("previous_id"):
-        previous = _find_container(client, park)
-        if previous is None:
-            previous = client.containers.get(marker["previous_name"])
-            if previous.id != marker["previous_id"]:
-                raise ValueError("Previous backup identity changed")
-            previous.rename(park)
-        elif previous.id != marker["previous_id"]:
-            raise ValueError("Backup name is occupied")
+    _restore_previous_backup(client, park, marker)
     if persist:
         _finish_recovery(name, marker)
     print(f"[recover] Restored {name} after interrupted operation")
+
+
+def _restore_previous_backup(client, park, marker):
+    if not marker.get("previous_id"):
+        return
+    previous = _find_container(client, park)
+    if previous is None:
+        previous = client.containers.get(marker["previous_name"])
+        if previous.id != marker["previous_id"]:
+            raise ValueError("Previous backup identity changed")
+        previous.rename(park)
+    elif previous.id != marker["previous_id"]:
+        raise ValueError("Backup name is occupied")
 
 
 def _finish_recovery(name, marker):
