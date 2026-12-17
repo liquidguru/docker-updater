@@ -695,6 +695,10 @@
   // Why apt is holding a package back. A machine whose dock-sysupdate predates this sends no reason.
   const SYS_HELD_WHY = {new_packages: 'sys.held_why_new', hold: 'sys.held_why_hold', other: 'sys.held_why_other'};
 
+  // Where to install a read-only machine's updates, and what its card says about being read-only.
+  const SYS_UPDATE_IN = {dsm: 'sys.update_in_dsm', windows: 'sys.update_in_windows', openwrt: 'sys.update_in_openwrt'};
+  const SYS_READONLY = {dsm: 'sys.dsm_readonly', windows: 'sys.win_readonly', openwrt: 'sys.owrt_readonly'};
+
   function sysPkgRowHtml(m, p) {
     const name = esc(p.name), idArg = sysArg(m.id), nameArg = sysArg(p.name);
     const badges = [
@@ -711,7 +715,7 @@
         ${(!p.held_back && sysTouchesDocker(m, [p.name])) ? `<div class="card-meta sys-docker-note">⚠️ ${sysDockerNote(m)}</div>` : ''}
       </div>
       <div class="card-actions">${badges}${m.kind !== 'apt'
-        ? `<span class="sys-sub">${t(m.kind === 'windows' ? 'sys.update_in_windows' : 'sys.update_in_dsm')}</span>`
+        ? `<span class="sys-sub">${t(SYS_UPDATE_IN[m.kind] || 'sys.update_in_dsm')}</span>`
         : `<button class="btn-ghost btn-sm" onclick="sysChangelog(${idArg},${nameArg})">${t('btn.sys_changes')}</button>
         <button class="btn-primary btn-sm" ${off} onclick="sysUpdate(${idArg},${nameArg})">${t('btn.update')}</button>`}
       </div>
@@ -721,7 +725,7 @@
   function sysMachineHtml(m, logLines) {
     const id = esc(m.id), idArg = sysArg(m.id), info = m.info || {}, pk = info.packages || [];
     const dsm = m.kind === 'dsm';
-    const ro = m.kind !== 'apt';         // a Synology NAS or a Windows PC: read-only, no apt, no reboot from here
+    const ro = m.kind !== 'apt';         // a Synology NAS, a Windows PC or an OpenWrt router: read-only, no apt, no reboot from here
     const installable = ro ? 0 : pk.filter(p => !p.held_back).length;
     const checked = m.last_check ? t('card.checked', {when: timeAgo(m.last_check)}) : t('card.not_checked');
     const osLine = info.os ? (ro ? esc(info.os) : esc(t('sys.os_line', {os: info.os, kernel: info.kernel || '?'}))) : '';
@@ -752,7 +756,8 @@
           onclick="sysReboot(${idArg})">${t('btn.sys_reboot')}</button>`}</div>`);
     }
     if (ro && m.status === 'online') {
-      banners.push(`<div class="sys-banner">${t(dsm ? 'sys.dsm_readonly' : 'sys.win_readonly')}</div>`);
+      banners.push(`<div class="sys-banner">${t(SYS_READONLY[m.kind] || 'sys.dsm_readonly')}</div>`);
+      if (info.preupgrade) banners.push(`<div class="sys-banner warn">${esc(t('sys.owrt_preupgrade'))}</div>`);
       if (info.unchecked?.length) {
         const count = info.unchecked.length;
         const message = t(count === 1 ? 'sys.dsm_unchecked_one' : 'sys.dsm_unchecked', {n: count});
@@ -823,7 +828,7 @@
     return `<div class="section-title" style="margin-top:20px">${t('sys.add_title')}</div>
       <div class="sys-form">
         <select id="sys-kind" aria-label="${esc(t('sys.add_title'))}" onchange="sysKindChanged()" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg,var(--bg));color:var(--fg);font-size:13px">
-          <option value="apt">${t('sys.kind_apt')}</option><option value="dsm">${t('sys.kind_dsm')}</option><option value="windows">${t('sys.kind_win')}</option></select>
+          <option value="apt">${t('sys.kind_apt')}</option><option value="dsm">${t('sys.kind_dsm')}</option><option value="windows">${t('sys.kind_win')}</option><option value="openwrt">${t('sys.kind_owrt')}</option></select>
         <input id="sys-name" aria-label="${esc(t('sys.f_name'))}" placeholder="${esc(t('sys.f_name'))}" style="width:150px">
         <input id="sys-address" aria-label="SSH user@host" placeholder="sysupdate@host.docker.internal" style="width:260px">
         <input id="sys-port" aria-label="SSH port" placeholder="22" style="width:70px" inputmode="numeric">
@@ -961,7 +966,7 @@
   function sysKindChanged() {
     const kind = document.getElementById('sys-kind').value;
     document.getElementById('sys-address').placeholder =
-      kind === 'dsm' ? 'user@192.168.1.50' : kind === 'windows' ? 'user@192.168.1.60' : 'sysupdate@host.docker.internal';
+      kind === 'dsm' ? 'user@192.168.1.50' : kind === 'windows' ? 'user@192.168.1.60' : kind === 'openwrt' ? 'root@192.168.1.1' : 'sysupdate@host.docker.internal';
     document.getElementById('sys-port').placeholder = '22';
   }
 

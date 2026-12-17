@@ -451,7 +451,8 @@ class SystemUpdatesUiTests(unittest.TestCase):
     def test_the_add_form_hints_are_generic_and_never_a_real_name_or_address(self):
         body = _extract(r"  function sysKindChanged\(\) \{.*?" + chr(10) + r"  \}" + chr(10))
         hints = re.findall(r"'([^']*@[^']*)'", body)
-        self.assertEqual(hints, ["user@192.168.1.50", "user@192.168.1.60", "sysupdate@host.docker.internal"])
+        self.assertEqual(hints, ["user@192.168.1.50", "user@192.168.1.60", "root@192.168.1.1",
+                                 "sysupdate@host.docker.internal"])
         self.assertIn("placeholder = '22'", body, "the same default port for every kind")
         for private in ("kaj", "liqui@", "2247", "192.168.1.9", "192.168.1.100", "192.168.1.178"):
             self.assertNotIn(private, body, private)
@@ -460,6 +461,8 @@ class SystemUpdatesUiTests(unittest.TestCase):
         html = self.out["form"]
         self.assertIn("Windows (read-only)", html)
         self.assertIn('<option value="windows">', html)
+        self.assertIn("OpenWrt router (read-only)", html)
+        self.assertIn('<option value="openwrt">', html)
 
     def test_the_add_form_offers_both_kinds(self):
         html = self.out["form"]

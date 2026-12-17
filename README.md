@@ -102,7 +102,7 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - **Smart history icons** — recent updates show ✅ (succeeded or running & up-to-date), ⚠️ (errored but container still running), or ❌ (errored and stopped), with a `● running / ● stopped` dot for every row; hover the icon to see the error message without opening the log
 - **Push notifications** — auto-generates a private ntfy topic on first run; or bring your own Apprise URL (ntfy, Pushover, Discord, Slack, etc.)
 - **Unused images (opt-in)** — an extra setting, off by default and invisible until switched on, that also checks tagged images no running container uses and tells you when the registry has a newer version. Informational only: it never pulls anything, because an old image may belong to a database whose data a newer version can't read
-- **System updates (opt-in)** — an extra setting, off by default and invisible until switched on, that adds a System tab listing the package updates waiting on the machines you add (Debian/Ubuntu, over a locked-down SSH key): each package with a Security badge and a reboot hint, its changelog on demand, Update / Update all with live output, a reboot button that asks first, and one notification per new set of updates. A Synology NAS or a Windows PC can be added too, read-only: they list the updates waiting, and you install them in DSM or Windows Update
+- **System updates (opt-in)** — an extra setting, off by default and invisible until switched on, that adds a System tab listing the package updates waiting on the machines you add (Debian/Ubuntu, over a locked-down SSH key): each package with a Security badge and a reboot hint, its changelog on demand, Update / Update all with live output, a reboot button that asks first, and one notification per new set of updates. A Synology NAS, a Windows PC or an OpenWrt router can be added too, read-only: they list the updates waiting, and you install them in DSM, Windows Update or on the router
 - **GitHub notifications** — optional webhook endpoint receives issue, PR, star, push, and release events from any of your repos and forwards them as push notifications
 - **Scheduled checks** — configurable from the **Settings** tab with presets (every 6/12 hours, daily, weekly, monthly) or a custom cron expression; changes apply immediately with no restart, and the next run time is shown. The schedule persists on the data volume, so it survives restarts, recreation, and image updates. Notifications only fire on the scheduled run, not on startup or manual checks
 - **Image size on the card** — each container card shows its image's on-disk size; when an update is available, a **↓** chip shows how much a pull will actually download — only the layers your host doesn't already have — and a **▤ new/total** chip shows the layer count, with the full breakdown on hover
@@ -196,7 +196,7 @@ Save as `docker-compose.yml`, create a `data/` directory and the optional `.env`
 | `TIMEZONE` | `Australia/Melbourne` | Timezone for the scheduled check — any [tz database name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) |
 | `NOTIFY_URL` | *(auto)* | [Apprise URL](https://github.com/caronc/apprise/wiki) for push notifications. If not set, a unique private ntfy.sh topic is generated automatically. |
 | `CHECK_UNRUNNING_IMAGES` | `false` | **Initial default** for also checking images that no running container uses — see [Unused images](#unused-images-opt-in). Informational only; nothing is ever pulled. A choice saved in **Settings** takes precedence. |
-| `CHECK_SYSTEM_UPDATES` | `false` | **Initial default** for also checking the operating-system package updates of the machines you add (Linux, a Synology NAS, Windows PCs) — see [System updates](#system-updates-opt-in). A choice saved in Settings wins. |
+| `CHECK_SYSTEM_UPDATES` | `false` | **Initial default** for also checking the operating-system package updates of the machines you add (Linux, a Synology NAS, Windows PCs, OpenWrt routers) — see [System updates](#system-updates-opt-in). A choice saved in Settings wins. |
 | `CHECK_IMAGES_WITHOUT_DIGEST` | `false` | **Initial default** for checking tagged images without `RepoDigests` (offline imports **and local builds**). A choice saved in **Settings** takes precedence. Adds registry lookups; Update can replace a local build with the same-named registry image. |
 | `GITHUB_WEBHOOK_SECRET` | *(empty)* | Secret for verifying GitHub webhook signatures. Required if using the GitHub notifications feature. |
 | `DOCKERHUB_USERNAME` | *(empty)* | Docker Hub username, to authenticate digest checks and raise the rate limit — see [Docker Hub rate limits](#docker-hub-rate-limits). Needs `DOCKERHUB_TOKEN` too. |
@@ -449,7 +449,7 @@ Unused images with a newer version are added to the scheduled check's push notif
 
 I added this because I run four machines on my home network, on different operating systems — one of them a headless Ubuntu server — and wanted one easy place to see which system updates were waiting. It is a completely opt-in feature: use it if it helps you, and if you don't, you will never see it.
 
-docker-updater can also watch the operating-system packages of the machines your containers run on — the "2 updates pending" on the server itself, not just inside its containers. Turn on **Settings → Also check system (OS package) updates on my machines** (or start with `CHECK_SYSTEM_UPDATES=true` to set the initial default — a choice saved in Settings wins) and a **System** tab appears. Linux machines that use apt (Debian, Ubuntu) can be updated from here; a Synology NAS or a Windows PC can be added too, but only checked (see "Setting up a Synology NAS" and "Setting up a Windows PC" below).
+docker-updater can also watch the operating-system packages of the machines your containers run on — the "2 updates pending" on the server itself, not just inside its containers. Turn on **Settings → Also check system (OS package) updates on my machines** (or start with `CHECK_SYSTEM_UPDATES=true` to set the initial default — a choice saved in Settings wins) and a **System** tab appears. Linux machines that use apt (Debian, Ubuntu) can be updated from here; a Synology NAS, a Windows PC or an OpenWrt router can be added too, but only checked (see "Setting up a Synology NAS", "Setting up a Windows PC" and "Setting up an OpenWrt router" below).
 
 It is **off by default, and while it is off there is no trace of it**: nothing is checked or stored, and the dashboard shows no System tab. Switching it off again deletes what it stored; the list of machines is configuration and stays.
 
@@ -463,7 +463,7 @@ What you get:
 - The output of an update stays on screen until you press **Hide**, which is off while it is running.
 - One push notification per machine when a new set of updates appears or a reboot becomes pending — not one per check.
 - Each machine is a card you can fold away: click its name, or press Enter on it. A folded card keeps a one-line summary ("3 updates", "Up to date", "Offline", "Reboot required") and, on a Linux machine, its **Update all** button. Which cards are folded is remembered in your browser.
-- **Check System Now** gets a fresh answer from Linux and Windows machines (it runs `apt-get update` or the PC's scheduled task); a Synology re-reads the file its own task wrote.
+- **Check System Now** gets a fresh answer from Linux and Windows machines (it runs `apt-get update` or the PC's scheduled task); a Synology re-reads the file its own task wrote; an OpenWrt router refreshes its package lists and reports what it would upgrade.
 - The System check is separate from the container check: it runs in its own thread, so a slow or unreachable machine never holds up your Docker updates or their notification. The System tab has its own **Check System Now** button and its own "Checking system updates…" banner; on every other tab the button and banner are for the containers (**Check Docker Now**). The scheduled and start-up checks do both.
 
 ### Setting up a Linux machine (apt)
@@ -618,6 +618,48 @@ What the card shows:
 - The scheduled task only searches Windows Update. It never downloads, installs, hides or restarts anything, and a test checks that it cannot.
 - No shell, no port forwarding and no terminal (`restrict`), and `from=` limits the key to your docker-updater host.
 - Both scripts run with high rights (one as SYSTEM), so keep them in an administrator-only folder.
+
+
+### Setting up an OpenWrt router (read-only)
+
+An OpenWrt router is **checked, never changed**, like a Synology: the tab lists the packages `apk upgrade` would change and you install them on the router, in LuCI (**System → Software**) or with `apk upgrade` over SSH. There is no Update or Reboot button, and the server refuses those requests too. Firmware upgrades (`sysupgrade`) are not checked. It needs OpenWrt 25.12 or later, which uses apk, and was tested on 25.12.6.
+
+**Nothing is installed on the router.** The only change is one line in its SSH key file. That line holds a key that can run exactly one fixed command, kept in this repository as `contrib/dock-owrtstatus.command`. Each time docker-updater asks, that command refreshes the package lists into a private cache in `/tmp` (the router's own package lists and installed packages are not touched, and the cache is removed afterwards), asks apk what an upgrade *would* do (`apk upgrade --simulate`), and prints the answer. A check takes a few seconds and needs the router to reach its package servers. Because the line lives in `/etc/dropbear/authorized_keys`, which a firmware upgrade keeps, there is nothing to put back afterwards.
+
+1. Add the locked key to the router. Run this on a machine that already has ssh access to the router and has the docker-updater key's public half (the same key as for your Linux machines, `ssh/sysupdate_ed25519`). It builds the line from the command file, so nothing needs editing by hand, and appends it:
+
+```
+printf 'restrict,command="%s" %s\n' "$(cat contrib/dock-owrtstatus.command)" "$(cat ssh/sysupdate_ed25519.pub)" | ssh root@<router> 'cat >> /etc/dropbear/authorized_keys'
+```
+
+2. Check that the lock holds. From the docker-updater host, asking for any other command must still just run the check:
+
+```
+ssh -i ssh/sysupdate_ed25519 root@<router> id
+```
+
+That should print sections starting `##v1` and `##release`, not a user ID. Any other command, an `scp` or a shell request gets the same output, never a prompt.
+
+3. In the **System** tab choose **OpenWrt router (read-only)** in the add form and add the router as `root@<router address>` with SSH port 22. The key is mounted into the container exactly as in the Linux steps.
+
+4. Optional: allow SSH to the router only from your docker-updater host in the router's firewall. Dropbear ignores the `from=` option other SSH servers have, so the key line cannot limit the source address itself.
+
+If a later version of docker-updater changes the command, the card says so ("incomplete reply … is the key's command line current?"). Replace the line in `/etc/dropbear/authorized_keys` with a freshly generated one.
+
+What the card shows:
+
+- The packages `apk upgrade` would change, with the installed and the new version, and a note that updates are installed on the router. A package that an upgrade needs but the router does not have yet is listed with only its new version. There is no Update, Reboot or changelog button, and no Security badge: OpenWrt does not mark security updates.
+- A notice when apk itself has an update waiting: it is installed first, so the list may change afterwards.
+- **Check System Now** makes the router refresh its package lists, so the answer is fresh. A router that cannot reach its package servers, or whose answer cannot be read completely, shows as offline with the reason. docker-updater never reports "up to date" unless both apk steps succeeded and every step of the simulation was understood.
+- One push notification per new set of upgrades, the same as for Linux machines.
+- Upgrading core packages one at a time can leave a router half-updated, and a router update can restart its network. That is why this is read-only: you choose when.
+
+### What the OpenWrt key allows
+
+- It can only run that one command, whatever the client sends: the command never reads what the client asked for. `restrict` turns off a terminal, port forwarding, agent forwarding and X11 forwarding; this was tested against Dropbear, and the steps above check it on your own router.
+- The command calls apk twice: once to refresh a private package-list cache in `/tmp`, and once with `--simulate`. A test checks that it can call nothing else. It also pins `PATH`, uses a private `umask`, and removes its cache even if the connection drops.
+- Everything it prints is treated as untrusted: names and versions must be well-formed, URLs in error messages are cut down to the host, and only plain characters reach the page.
+- It runs as root on the router, and a stolen key could ask for a check repeatedly (a few seconds and about 1.5 MB of memory each time). Limit SSH to your docker-updater host in the router's firewall if that matters to you.
 
 
 ---

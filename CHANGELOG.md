@@ -2,6 +2,14 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.4.0] — 2026-12-18
+
+### Added
+- **OpenWrt routers** can be added to the System tab, as a read-only machine type like Synology and Windows: pick **OpenWrt router (read-only)** when adding a machine. It lists the packages `apk upgrade` would change on the router, with the installed and the new version, and you install them on the router itself. Nothing is ever installed or restarted from here. Like the rest of System updates it is off by default: nothing of it appears unless you switch System updates on in Settings and add a router. Nothing is installed on the router: setup is one line in its SSH key file, which locks the key to a single fixed read-only check (it only simulates `apk upgrade`). See "Setting up an OpenWrt router" in the README. Needs OpenWrt 25.12 or later (apk).
+
+### Fixed
+- If a Linux machine's own automatic updates install a package before you press **Update** on it, the log now says the package is already up to date and there is nothing to do, and the list is refreshed. It used to show a red "failed (exit status 2)" for something that was not a failure.
+
 ## [2.3.1] — 2026-12-15
 
 ### Fixed

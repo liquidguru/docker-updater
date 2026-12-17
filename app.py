@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.3.1"
+APP_VERSION          = "2.4.0"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -2444,6 +2444,7 @@ SYS_LOG_LINES         = 2000
 # Both halves must START with a letter or digit: a leading "-" would be read by ssh as an option
 # (-oProxyCommand=...), which is code execution. The command line also puts "--" before it.
 _SYS_ADDR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}@[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
+_SYS_ALREADY_PREFIX = "refused: not upgradable: "      # what dock-sysupdate says about a package that is already current
 _SYS_PKG_RE  = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}(:[a-z0-9]{1,16})?$")
 _sys_lock    = threading.Lock()                 # guards _sys_logs and _sys_running
 _sys_logs: dict[str, list[str]] = {}
@@ -2627,7 +2628,115 @@ def _dsm_normalise(data: dict) -> dict:
             "unchecked": unchecked, "data_time": written, "stale": stale}
 
 
-def _sys_parse_status(stdout: str) -> dict:
+_OWRT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._-]{0,99}$")
+_OWRT_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._~:-]{0,99}$")
+_OWRT_OP_RE = re.compile(r"^\s*\(\s*(\d{1,6})/(\d{1,6})\)\s+([A-Za-z]{3,20})\s+(\S+)(?:\s+\((\S+?)(?:\s+->\s+(\S+))?\))?\s*$")
+_OWRT_UPDATE_OK_RE = re.compile(r"^OK: [\d,.]+ distinct packages?( available)?\s*$")
+_OWRT_SIM_OK_RE = re.compile(r"^OK: .+ in \d+ packages?\s*$")
+_OWRT_RC_RE = re.compile(r"^##(updaterc|simrc)=(\d{1,3})$")
+_OWRT_MARKERS = ("v1", "release", "model", "host", "update", "simulate", "end")
+_OWRT_ORDER = ["v1", "release", "model", "host", "update", "updaterc", "simulate", "simrc", "end"]
+_OWRT_ORDER_REFRESH_FAILED = ["v1", "release", "model", "host", "update", "updaterc", "simulate", "end"]
+OWRT_MAX_REPLY = 400_000          # bytes; the command itself prints far less
+OWRT_SIM_LINES = 2000             # the command cuts the simulation here (head -n 2000)
+
+
+def _owrt_safe(text: str, limit: int) -> str:
+    """Router text that ends up on the page or in a notification: a URL is cut down to its host (no
+    credentials, no query string), only plain characters stay, and it is short."""
+    text = re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^/@\s]*@)?([^/\s?#:]+)\S*", r"\1", text)
+    return re.sub(r"[^A-Za-z0-9 ._+~:/()-]", "", text).strip()[:limit]
+
+
+def _owrt_parse(text: str) -> dict:
+    """What a router's locked SSH key prints (the one-line command in contrib/dock-owrtstatus.command) -> the
+    same shape an apt machine reports. The router sends apk's own words and this decides what they mean, and
+    refuses to call anything "up to date" unless every step is accounted for: the framing must be exactly as
+    expected, both exit statuses must be 0, and every numbered step of the simulation must be understood.
+    Read-only, like a Synology: it only says what `apk upgrade` would do, and you install that on the router."""
+    incomplete = ValueError("incomplete reply from the router (is the key's command line current? see the README)")
+    if len(text) > OWRT_MAX_REPLY:
+        raise ValueError("the router's reply is too large to read")
+    sections: dict[str, list[str]] = {}
+    events: list[str] = []
+    rcs: dict[str, int] = {}
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        rc = _OWRT_RC_RE.match(line)
+        if rc:
+            events.append(rc.group(1))
+            rcs[rc.group(1)] = int(rc.group(2))
+            current = None
+        elif line.startswith("##"):
+            if line[2:] not in _OWRT_MARKERS:
+                raise incomplete                               # an unexpected protocol line
+            events.append(line[2:])
+            sections[line[2:]] = []
+            current = None if line[2:] == "end" else line[2:]
+        elif current:
+            sections[current].append(line)
+        elif line.strip():
+            raise incomplete                                   # output outside any section
+    if events != _OWRT_ORDER and events != _OWRT_ORDER_REFRESH_FAILED:
+        raise incomplete
+
+    def last(name: str) -> str:
+        return next((ln for ln in reversed(sections.get(name, [])) if ln.strip()), "")
+
+    # apk update prints "OK: n distinct packages available" only when every repository answered; with one
+    # missing it says "n errors; ..." instead. A stale package list must not read as "up to date".
+    if rcs["updaterc"] != 0 or not any(_OWRT_UPDATE_OK_RE.match(ln) for ln in sections["update"]):
+        raise ValueError("the router could not refresh its package lists: " + (_owrt_safe(last("update"), 160) or "no answer"))
+    if events != _OWRT_ORDER:
+        raise incomplete                                       # the refresh worked, so the simulation must have run
+    if len(sections["simulate"]) >= OWRT_SIM_LINES:
+        raise ValueError("the router's upgrade list is too long to read")
+    if rcs["simrc"] != 0 or not any(_OWRT_SIM_OK_RE.match(ln) for ln in sections["simulate"]):
+        raise ValueError("the router could not work out its upgrades: " + (_owrt_safe(last("simulate"), 160) or "no answer"))
+    # Every numbered step of the simulation must be accounted for, so a line this version cannot read can
+    # never turn into a clean result.
+    ops = []
+    for ln in sections["simulate"]:
+        if ln.lstrip().startswith("("):
+            m = _OWRT_OP_RE.match(ln)
+            if not m:
+                raise ValueError("the router's upgrade simulation could not be read completely")
+            ops.append(m)
+    if ops and ({int(m.group(2)) for m in ops} != {len(ops)}
+                or sorted(int(m.group(1)) for m in ops) != list(range(1, len(ops) + 1))):
+        raise ValueError("the router's upgrade simulation could not be read completely")
+    pk = []
+    for m in ops:
+        verb, name, first, second = m.group(3).lower(), m.group(4), m.group(5) or "", m.group(6) or ""
+        versions = [v for v in (first, second) if v]
+        if not _OWRT_NAME_RE.match(name) or not all(_OWRT_VERSION_RE.match(v) for v in versions):
+            raise ValueError("the router's upgrade simulation could not be read completely")
+        if verb == "upgrading" and first and second:
+            old, new = first, second
+        elif verb == "installing" and first and not second:
+            old, new = "", first                        # a new package the upgrades need
+        elif verb in ("upgrading", "installing"):
+            raise ValueError("the router's upgrade simulation could not be read completely")
+        else:
+            old, new = "", verb                         # reinstalling, purging, ...: shown, never hidden
+        pk.append({"name": name, "from": old, "to": new, "suites": [], "security": False,
+                   "held_back": False, "reboot_hint": False})
+    release = "\n".join(sections["release"])
+    m = re.search(r"^DISTRIB_DESCRIPTION=['\"]?([^'\"\n]*)", release, re.M)
+    os_name = (_owrt_safe(m.group(1), 80) if m else "") or "OpenWrt"
+    model = _owrt_safe(last("model"), 80)
+    return {"schema": 1, "kind": "openwrt", "read_only": True, "hostname": _owrt_safe(last("host"), 63),
+            "os": f"{os_name} · {model}" if model else os_name, "kernel": "", "reboot_required": False,
+            "reboot_reasons": [], "services_need_restart": [], "unattended_upgrades": None,
+            "packages": pk, "stale": False,
+            # apk says its own upgrade comes first: the list may change once that has been installed
+            "preupgrade": any("preupgrade" in ln.lower() for ln in sections["simulate"])}
+
+
+def _sys_parse_status(stdout: str, kind: str = "apt") -> dict:
+    if kind == "openwrt":                    # a router prints text, not JSON: it has no helper program
+        return _owrt_parse(stdout)
     data = json.loads(stdout)
     if isinstance(data, dict) and data.get("schema") == 1 and data.get("kind") == "dsm":
         return _dsm_normalise(data)
@@ -2663,7 +2772,7 @@ def check_system_target(target: dict, refresh: bool = True) -> dict:
         rc, out, err = _sys_run(target, [verb], SYS_CHECK_TIMEOUT)
         if rc != 0:
             raise RuntimeError((err or out).strip()[-300:] or f"exit status {rc}")
-        st["info"] = _sys_parse_status(out)
+        st["info"] = _sys_parse_status(out, target.get("kind", "apt"))
         st["status"] = "online"
         st.pop("last_error", None)
         st.pop("rebooting_since", None)
@@ -2821,14 +2930,28 @@ def _run_system_upgrade(target: dict, pkgs: list[str]) -> None:
                              stderr=subprocess.STDOUT, text=True)
         killer = threading.Timer(SYS_UPGRADE_TIMEOUT, p.kill)
         killer.start()
+        already: list[str] = []
         try:
             assert p.stdout is not None
             for line in p.stdout:
                 log(line.rstrip())
+                if line.startswith(_SYS_ALREADY_PREFIX):
+                    already.append(line[len(_SYS_ALREADY_PREFIX):].strip())
             rc = p.wait()
         finally:
             killer.cancel()
-        log("✔ finished" if rc == 0 else f"✘ failed (exit status {rc})")
+        if rc == 0:
+            log("✔ finished")
+        elif already and rc == 2:
+            # The machine refuses a package that is no longer upgradable - usually because its own automatic
+            # updates installed it after the list was read. Nothing was run, and nothing is wrong.
+            if pkgs == ["all"] or len(pkgs) > 1:
+                log(f"✔ nothing was installed: {already[0]} is already up to date (the machine updated it itself). "
+                    "The list has been refreshed - press Update again for what is left.")
+            else:
+                log(f"✔ {already[0]} is already up to date (the machine updated it itself) - nothing to do.")
+        else:
+            log(f"✘ failed (exit status {rc})")
     except Exception as e:
         log(f"✘ {e}")
     finally:
@@ -2866,8 +2989,8 @@ def api_sysupdate_add():
     except (TypeError, ValueError):
         return jsonify({"error": "port must be a number"}), 400
     kind = str(data.get("kind") or "apt")
-    if kind not in ("apt", "dsm", "windows"):
-        return jsonify({"error": "kind must be apt, dsm or windows"}), 400
+    if kind not in ("apt", "dsm", "windows", "openwrt"):
+        return jsonify({"error": "kind must be apt, dsm, windows or openwrt"}), 400
     if not name or not address:
         return jsonify({"error": "name and address are required"}), 400
     if not _SYS_ADDR_RE.match(address) or not 1 <= port <= 65535 or not key.startswith("/"):
@@ -2909,7 +3032,7 @@ def api_sysupdate_test(target_id):
                 rc, out, e = _sys_run(t, ["status"], 120)
         if rc != 0:
             return jsonify({"ok": False, "error": (e or out).strip()[-300:] or f"exit status {rc}"})
-        info = _sys_parse_status(out)
+        info = _sys_parse_status(out, t.get("kind", "apt"))
         return jsonify({"ok": True, "os": info.get("os"), "hostname": info.get("hostname"),
                         "packages": len(info["packages"]), "accepted_key": accepted})
     except Exception as ex:
@@ -2932,7 +3055,7 @@ def api_sysupdate_upgrade(target_id):
     assert t is not None
     if t.get("kind", "apt") != "apt":
         return jsonify({"error": "This machine is read-only here - install its updates on the machine itself "
-                                 "(DSM, or Windows Update)."}), 400
+                                 "(DSM, Windows Update, or the router's own software page)."}), 400
     pkgs = (request.get_json() or {}).get("packages")
     if pkgs != "all":
         if not isinstance(pkgs, list) or not pkgs or len(pkgs) > 200 or \
@@ -2962,7 +3085,7 @@ def api_sysupdate_changelog(target_id, pkg):
     assert t is not None
     if t.get("kind", "apt") != "apt":
         return jsonify({"error": "This machine is read-only here - install its updates on the machine itself "
-                                 "(DSM, or Windows Update)."}), 400
+                                 "(DSM, Windows Update, or the router's own software page)."}), 400
     if not _SYS_PKG_RE.match(pkg):
         return jsonify({"error": "invalid package name"}), 400
     try:
@@ -2980,7 +3103,7 @@ def api_sysupdate_reboot(target_id):
     assert t is not None
     if t.get("kind", "apt") != "apt":
         return jsonify({"error": "This machine is read-only here - install its updates on the machine itself "
-                                 "(DSM, or Windows Update)."}), 400
+                                 "(DSM, Windows Update, or the router's own software page)."}), 400
     if (request.get_json() or {}).get("confirm") is not True:
         return jsonify({"error": "Rebooting needs {\"confirm\": true}."}), 400
     with _sys_lock:
