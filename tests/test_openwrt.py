@@ -158,7 +158,7 @@ class RouterCommandTests(unittest.TestCase):
 
 def router_text(upgrades=(), update="OK: 11016 distinct packages available", update_rc=0, simulate_ok=True,
                 sim_rc=0, end=True, ops=None,
-                release="DISTRIB_ID='OpenWrt'\nDISTRIB_DESCRIPTION='OpenWrt 25.12.6 r33311-981c978eff'\n",
+                release="DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_DESCRIPTION='OpenWrt 25.12.6 r33311-981c978eff'\n",
                 model="GL.iNet GL-MT6000", host="liquidMod"):
     """What the command prints. `ops` replaces the numbered lines of the simulation (to try odd ones)."""
     sim = ["WARNING: This simulation might not reliable as a preupgrade is available."]
@@ -362,7 +362,93 @@ class RouterReplyTests(SysBase):
         self.assertEqual(self.mod._sys_parse_status(status_json([]))["hostname"], "myserver")
 
 
+VERSIONS = {"stable": "25.12.6", "final": ["25.12.6", "25.12.5", "25.12.0", "24.10.8", "24.10.7", "23.05.6"]}
+
+
+class FirmwareTests(SysBase):
+    """A newer OpenWrt release than the router runs is announced, never installed."""
+
+    def fw(self, release, versions=VERSIONS):
+        return self.mod._owrt_firmware(release, versions)
+
+    def test_current_is_quiet(self):
+        self.assertIsNone(self.fw("25.12.6"))
+
+    def test_a_newer_release_in_the_same_series_is_announced(self):
+        v = dict(VERSIONS, final=["25.12.7"] + VERSIONS["final"], stable="25.12.7")
+        self.assertEqual(self.fw("25.12.6", v), {"current": "25.12.6", "latest": "25.12.7", "new_series": False})
+
+    def test_the_old_series_gets_its_own_latest_point_release_first(self):
+        self.assertEqual(self.fw("24.10.7"), {"current": "24.10.7", "latest": "24.10.8", "new_series": False})
+
+    def test_the_last_release_of_an_old_series_points_at_the_new_stable_series(self):
+        self.assertEqual(self.fw("24.10.8"), {"current": "24.10.8", "latest": "25.12.6", "new_series": True})
+
+    def test_a_release_candidate_moves_to_the_final_release(self):
+        self.assertEqual(self.fw("25.12.0-rc1")["latest"], "25.12.6")
+
+    def test_unknown_versions_and_a_missing_list_say_nothing(self):
+        self.assertIsNone(self.fw("SNAPSHOT"))
+        self.assertIsNone(self.fw(""))
+        self.assertIsNone(self.fw("25.12.5", None))
+
+    def test_the_release_is_read_from_the_routers_reply_and_odd_values_are_ignored(self):
+        self.assertEqual(self.mod._sys_parse_status(router_text(), "openwrt")["release"], "25.12.6")
+        odd = router_text(release="DISTRIB_RELEASE='SNAPSHOT'\nDISTRIB_DESCRIPTION='OpenWrt SNAPSHOT'\n")
+        self.assertEqual(self.mod._sys_parse_status(odd, "openwrt")["release"], "")
+
+    def test_the_list_is_fetched_validated_and_cached(self):
+        class Resp:
+            def __init__(self, body): self.raw = mock.Mock(read=lambda n, decode_content=True: body)
+            def raise_for_status(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        body = json.dumps({"stable_version": "25.12.6", "versions_list": ["25.12.6", "25.12.0-rc1", "x", 5]}).encode()
+        self.mod._owrt_versions_cache.update(at=0.0, data=None)
+        with mock.patch.object(self.mod.requests, "get", return_value=Resp(body)) as get:
+            self.assertEqual(self.mod._owrt_versions(), {"stable": "25.12.6", "final": ["25.12.6"]})
+            self.mod._owrt_versions()
+        self.assertEqual(get.call_count, 1)
+
+    def test_a_failed_fetch_never_breaks_the_check_and_is_not_retried_at_once(self):
+        self.mod._owrt_versions_cache.update(at=0.0, data=None)
+        with mock.patch.object(self.mod.requests, "get", side_effect=OSError("no route")) as get:
+            self.assertIsNone(self.mod._owrt_versions())
+            self.assertIsNone(self.mod._owrt_versions())
+        self.assertEqual(get.call_count, 1)
+
+    def test_a_check_stores_the_notice_and_it_is_announced_once(self):
+        r = self.client.post("/api/sysupdate/targets", json={"name": "liquidMod", "kind": "openwrt",
+                                                              "address": "root@192.168.1.254"})
+        target = [x for x in self.mod.load_sys_targets() if x["id"] == r.get_json()["id"]][0]
+        old = router_text(release="DISTRIB_RELEASE='24.10.8'\nDISTRIB_DESCRIPTION='OpenWrt 24.10.8'\n")
+        with mock.patch.object(self.mod, "_sys_run", return_value=(0, old, "")), \
+             mock.patch.object(self.mod, "_owrt_versions", return_value=VERSIONS), \
+             mock.patch.object(self.mod, "send_notification", return_value=True) as send:
+            self.mod.check_system_updates(notify=True)
+            self.mod.check_system_updates(notify=True)
+        info = self.client.get("/api/sysupdate/targets").get_json()["targets"][0]["info"]
+        self.assertEqual(info["firmware"]["latest"], "25.12.6")
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("25.12.6", send.call_args.kwargs["title"])
+
+    def test_the_banner_and_the_text_exist_in_all_languages(self):
+        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("info.firmware?.latest", html)
+        messages = json.loads((ROOT / "static" / "i18n_messages.json").read_text(encoding="utf-8"))
+        for lang in ("en", "zh-CN", "de"):
+            for key in ("sys.owrt_firmware", "sys.owrt_firmware_series", "notify.sys_firmware_title",
+                        "notify.sys_firmware"):
+                self.assertTrue(messages[lang].get(key), f"{lang} {key}")
+
+
 class RouterEndpointTests(SysBase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(self.mod, "_owrt_versions", return_value=None)   # never touch the network
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def add_router(self):
         r = self.client.post("/api/sysupdate/targets", json={"name": "liquidMod", "kind": "openwrt",
                                                               "address": "root@192.168.1.254"})

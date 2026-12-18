@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.4.0"
+APP_VERSION          = "2.5.0"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -2726,12 +2726,78 @@ def _owrt_parse(text: str) -> dict:
     m = re.search(r"^DISTRIB_DESCRIPTION=['\"]?([^'\"\n]*)", release, re.M)
     os_name = (_owrt_safe(m.group(1), 80) if m else "") or "OpenWrt"
     model = _owrt_safe(last("model"), 80)
+    rel = re.search(r"^DISTRIB_RELEASE=['\"]?([0-9][0-9.]{0,20}(?:-rc\d{1,3})?)['\"]?\s*$", release, re.M)
     return {"schema": 1, "kind": "openwrt", "read_only": True, "hostname": _owrt_safe(last("host"), 63),
+            "release": rel.group(1) if rel else "",     # "SNAPSHOT" and anything odd stay empty: no firmware check
             "os": f"{os_name} · {model}" if model else os_name, "kernel": "", "reboot_required": False,
             "reboot_reasons": [], "services_need_restart": [], "unattended_upgrades": None,
             "packages": pk, "stale": False,
             # apk says its own upgrade comes first: the list may change once that has been installed
             "preupgrade": any("preupgrade" in ln.lower() for ln in sections["simulate"])}
+
+
+OWRT_VERSIONS_URL = "https://downloads.openwrt.org/.versions.json"
+_OWRT_REL_RE = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:-rc(\d{1,3}))?$")
+_owrt_versions_cache: dict = {"at": 0.0, "data": None}
+_owrt_versions_lock = threading.Lock()
+
+
+def _owrt_ver_key(v: str):
+    m = _OWRT_REL_RE.match(v or "")
+    if not m:
+        return None
+    a, b, c, rc = m.groups()
+    return (int(a), int(b), int(c), 0 if rc is not None else 1, int(rc or 0))
+
+
+def _owrt_versions() -> dict | None:
+    """OpenWrt's public list of releases: {"stable": "25.12.6", "final": [every non-rc version]}, or None when it
+    cannot be had. One small request at most every 6 hours (15 minutes after a failure), nothing about the
+    router is sent, and a failure never breaks a router check."""
+    with _owrt_versions_lock:
+        now = time.time()
+        cached = _owrt_versions_cache
+        if cached["data"] is not None and now - cached["at"] < 6 * 3600:
+            return cached["data"]
+        if cached["data"] is None and cached["at"] and now - cached["at"] < 900:
+            return None
+        cached["at"] = now
+        try:
+            with requests.get(OWRT_VERSIONS_URL, timeout=10, stream=True,
+                              headers={"User-Agent": "docker-updater"}) as r:
+                r.raise_for_status()
+                body = r.raw.read(200_000 + 1, decode_content=True)
+            if len(body) > 200_000:
+                raise ValueError("too large")
+            doc = json.loads(body)
+            stable = doc["stable_version"]
+            listed = doc["versions_list"]
+            skey = _owrt_ver_key(stable) if isinstance(stable, str) else None
+            if skey is None or skey[3] != 1 or not isinstance(listed, list) or len(listed) > 1000:
+                raise ValueError("unexpected shape")
+            final = [v for v in listed if isinstance(v, str) and (k := _owrt_ver_key(v)) and k[3] == 1]
+            cached["data"] = {"stable": stable, "final": final}
+        except Exception as e:
+            print(f"[checker:sys] OpenWrt release list unavailable: {e}")
+            # keep the last good copy (if any) and try again later
+        return cached["data"]
+
+
+def _owrt_firmware(release: str, versions: dict | None) -> dict | None:
+    """Is there a newer OpenWrt firmware than `release`? A newer version of the same series wins (25.12.6 ->
+    25.12.7); otherwise a newer stable series is mentioned (24.10.8 -> 25.12.6). None when current, unknown, or
+    when the list could not be read. Notice only: this app never flashes a router."""
+    cur = _owrt_ver_key(release)
+    if not cur or not versions:
+        return None
+    same = [v for v in versions["final"] if (k := _owrt_ver_key(v)) and k[:2] == cur[:2] and k > cur]
+    if same:
+        return {"current": release, "latest": max(same, key=lambda v: _owrt_ver_key(v) or (0, 0, 0, 0, 0)), "new_series": False}
+    stable = versions["stable"]
+    sk = _owrt_ver_key(stable)
+    if sk is not None and sk[:2] > cur[:2]:
+        return {"current": release, "latest": stable, "new_series": True}
+    return None
 
 
 def _sys_parse_status(stdout: str, kind: str = "apt") -> dict:
@@ -2757,6 +2823,8 @@ def _sys_fingerprint(info: dict) -> str:
     pk = sorted(f"{p.get('name')}={p.get('to')}" for p in info.get("packages", []))
     if info.get("reboot_required"):
         pk.append("REBOOT")
+    if (info.get("firmware") or {}).get("latest"):
+        pk.append(f"FIRMWARE={info['firmware']['latest']}")
     return "|".join(pk)
 
 
@@ -2773,6 +2841,10 @@ def check_system_target(target: dict, refresh: bool = True) -> dict:
         if rc != 0:
             raise RuntimeError((err or out).strip()[-300:] or f"exit status {rc}")
         st["info"] = _sys_parse_status(out, target.get("kind", "apt"))
+        if st["info"].get("kind") == "openwrt":
+            fw = _owrt_firmware(st["info"].get("release", ""), _owrt_versions())
+            if fw:
+                st["info"]["firmware"] = fw
         st["status"] = "online"
         st.pop("last_error", None)
         st.pop("rebooting_since", None)
@@ -2793,11 +2865,16 @@ def _sys_notification(target: dict, info: dict) -> tuple[str, str]:
     pk = info.get("packages", [])
     n, sec = len(pk), sum(1 for p in pk if p.get("security"))
     host = target.get("name") or info.get("hostname") or target["id"]
+    fw = info.get("firmware") or {}
     if n:
         title = ui_t("notify.sys_title_plural" if n != 1 else "notify.sys_title", host=host, count=n)
+    elif fw.get("latest") and not info.get("reboot_required"):
+        title = ui_t("notify.sys_firmware_title", host=host, latest=fw["latest"])
     else:
         title = ui_t("notify.sys_reboot_title", host=host)
     lines = [", ".join(p["name"] for p in pk[:12]) + (" …" if n > 12 else "")] if n else []
+    if fw.get("latest") and n:
+        lines.append(ui_t("notify.sys_firmware", latest=fw["latest"]))
     if sec:
         lines.append(ui_t("notify.sys_security", count=sec))
     if info.get("reboot_required"):

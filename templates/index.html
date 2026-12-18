@@ -757,6 +757,9 @@
     }
     if (ro && m.status === 'online') {
       banners.push(`<div class="sys-banner">${t(SYS_READONLY[m.kind] || 'sys.dsm_readonly')}</div>`);
+      if (info.firmware?.latest) {
+        banners.push(`<div class="sys-banner warn">⬆️ ${esc(t(info.firmware.new_series ? 'sys.owrt_firmware_series' : 'sys.owrt_firmware', {latest: info.firmware.latest, current: info.firmware.current}))}</div>`);
+      }
       if (info.preupgrade) banners.push(`<div class="sys-banner warn">${esc(t('sys.owrt_preupgrade'))}</div>`);
       if (info.unchecked?.length) {
         const count = info.unchecked.length;

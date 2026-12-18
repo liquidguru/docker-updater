@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.5.0] — 2026-12-18
+
+### Added
+- **OpenWrt firmware notices.** A router card now says when a newer OpenWrt release exists: a newer version of the series it runs (25.12.6 → 25.12.7), or a newer stable series (24.10.8 → 25.12). It is a notice and a notification only; firmware is never downloaded or installed from here. The router reports its release in the check it already runs, and the app compares it with OpenWrt's public release list (one small request at most every 6 hours, nothing about the router is sent). Nothing changes on the router, so the key line you already added keeps working. Snapshot builds are not compared.
+
 ## [2.4.0] — 2026-12-18
 
 ### Added

@@ -623,7 +623,7 @@ from="<docker-updater host IP>",restrict,command="powershell.exe -NoProfile -Exe
 
 ### 设置 OpenWrt 路由器（只读）
 
-OpenWrt 路由器和群晖一样，**只检查、从不修改**：该页列出 `apk upgrade` 将要更改的软件包，你需要在路由器上自己安装——在 LuCI（**系统 → 软件包**）中，或通过 SSH 运行 `apk upgrade`。固件升级（`sysupgrade`）不在检查范围内。需要使用 apk 的 OpenWrt 25.12 或更高版本，已在 25.12.6 上测试。
+OpenWrt 路由器和群晖一样，**只检查、从不修改**：该页列出 `apk upgrade` 将要更改的软件包，你需要在路由器上自己安装——在 LuCI（**系统 → 软件包**）中，或通过 SSH 运行 `apk upgrade`。固件也只提示、从不安装：路由器会报告它运行的 OpenWrt 版本，docker-updater 将其与 OpenWrt 公开的版本列表（`downloads.openwrt.org/.versions.json`，最多每 6 小时一次小请求，不会发送任何关于你路由器的信息）比较。同一系列有更新的版本，或有更新的稳定系列时，卡片和通知中会显示提示；请在路由器自己的页面或 OpenWrt 固件选择器中升级。不比较 Snapshot 版本。需要使用 apk 的 OpenWrt 25.12 或更高版本，已在 25.12.6 上测试。
 
 **路由器上不安装任何东西。** 唯一的改动是它的 SSH 密钥文件里多一行。这一行里的密钥只能运行一条固定的命令，该命令保存在本仓库的 `contrib/dock-owrtstatus.command` 中。docker-updater 每次询问时，这条命令会把软件包列表刷新到 `/tmp` 中的一个私有缓存（路由器自己的软件包列表和已安装的软件包不会被改动，缓存用完即删），向 apk 询问升级*会*做什么（`apk upgrade --simulate`），并把答案打印出来。一次检查只需几秒，并要求路由器能访问其软件包服务器。这一行位于 `/etc/dropbear/authorized_keys` 中，而固件升级会保留这个文件，所以之后无需再补回任何东西。
 

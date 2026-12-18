@@ -360,7 +360,9 @@
     "sys.kind_apt": "Linux (apt)",
     "sys.kind_dsm": "Synology (DSM, read-only)",
     "sys.update_in_openwrt": "Update on the router",
-    "sys.owrt_readonly": "Read-only: this router is checked, not changed from here. Install updates on the router itself (LuCI → System → Software, or run apk upgrade over SSH). OpenWrt firmware upgrades are not listed.",
+    "sys.owrt_readonly": "Read-only: this router is checked, not changed from here. Install updates on the router itself (LuCI → System → Software, or run apk upgrade over SSH). Firmware upgrades are only announced here, never installed.",
+    "sys.owrt_firmware": "OpenWrt {latest} is available (this router runs {current}). Upgrade the firmware from the router's own page or the OpenWrt firmware selector.",
+    "sys.owrt_firmware_series": "A new OpenWrt release series is out: {latest} (this router runs {current}). Check the release notes before upgrading, then flash it from the router's own page or the OpenWrt firmware selector.",
     "sys.owrt_preupgrade": "apk itself has an update. Once it is installed this list may change, so check again afterwards.",
     "sys.kind_owrt": "OpenWrt router (read-only)",
     "sys.sum_updates": "{n} updates",
@@ -412,7 +414,9 @@
     "notify.sys_title_plural": "{host}: {count} system updates available",
     "notify.sys_reboot_title": "{host}: reboot required",
     "notify.sys_security": "{count} of them security fixes",
-    "notify.sys_reboot": "A reboot is needed to finish."
+    "notify.sys_reboot": "A reboot is needed to finish.",
+    "notify.sys_firmware_title": "{host}: OpenWrt {latest} available",
+    "notify.sys_firmware": "New OpenWrt firmware: {latest}."
   },
   "zh-CN": {
     "app.title": "Docker Updater",
@@ -775,7 +779,9 @@
     "sys.kind_apt": "Linux (apt)",
     "sys.kind_dsm": "群晖 (DSM，只读)",
     "sys.update_in_openwrt": "请在路由器上更新",
-    "sys.owrt_readonly": "只读：这台路由器仅在此检查，不会被修改。请在路由器上安装更新（LuCI → 系统 → 软件包，或通过 SSH 运行 apk upgrade）。不会列出 OpenWrt 固件升级。",
+    "sys.owrt_readonly": "只读：这台路由器仅在此检查，不会被修改。请在路由器上安装更新（LuCI → 系统 → 软件包，或通过 SSH 运行 apk upgrade）。固件升级只在此提示，不会在此安装。",
+    "sys.owrt_firmware": "OpenWrt {latest} 已发布（此路由器运行的是 {current}）。请在路由器自己的页面或 OpenWrt 固件选择器中升级固件。",
+    "sys.owrt_firmware_series": "OpenWrt 发布了新的版本系列：{latest}（此路由器运行的是 {current}）。升级前请先阅读发行说明，然后在路由器自己的页面或 OpenWrt 固件选择器中刷入。",
     "sys.owrt_preupgrade": "apk 本身有更新。安装它之后，此列表可能会变化，请再次检查。",
     "sys.kind_owrt": "OpenWrt 路由器（只读）",
     "sys.sum_updates": "{n} 个更新",
@@ -827,7 +833,9 @@
     "notify.sys_title_plural": "{host}：有 {count} 个系统更新",
     "notify.sys_reboot_title": "{host}：需要重启",
     "notify.sys_security": "其中 {count} 个为安全修复",
-    "notify.sys_reboot": "需要重启才能完成。"
+    "notify.sys_reboot": "需要重启才能完成。",
+    "notify.sys_firmware_title": "{host}：OpenWrt {latest} 可用",
+    "notify.sys_firmware": "新的 OpenWrt 固件：{latest}。"
   },
   "de": {
     "app.title": "Docker Updater",
@@ -1190,7 +1198,9 @@
     "sys.kind_apt": "Linux (apt)",
     "sys.kind_dsm": "Synology (DSM, nur lesen)",
     "sys.update_in_openwrt": "Auf dem Router aktualisieren",
-    "sys.owrt_readonly": "Nur lesen: Dieser Router wird geprüft, aber von hier aus nicht verändert. Installiere Aktualisierungen direkt auf dem Router (LuCI → System → Software oder per SSH mit apk upgrade). OpenWrt-Firmware-Upgrades werden nicht aufgelistet.",
+    "sys.owrt_readonly": "Nur lesen: Dieser Router wird geprüft, aber von hier aus nicht verändert. Installiere Aktualisierungen direkt auf dem Router (LuCI → System → Software oder per SSH mit apk upgrade). Firmware-Upgrades werden hier nur angezeigt, nie installiert.",
+    "sys.owrt_firmware": "OpenWrt {latest} ist verfügbar (dieser Router läuft mit {current}). Aktualisiere die Firmware über die Seite des Routers oder den OpenWrt-Firmware-Selector.",
+    "sys.owrt_firmware_series": "Eine neue OpenWrt-Release-Serie ist erschienen: {latest} (dieser Router läuft mit {current}). Lies vor dem Upgrade die Release Notes und spiele sie dann über die Seite des Routers oder den OpenWrt-Firmware-Selector ein.",
     "sys.owrt_preupgrade": "apk selbst hat eine Aktualisierung. Nach deren Installation kann sich diese Liste ändern – prüfe dann erneut.",
     "sys.kind_owrt": "OpenWrt-Router (nur lesen)",
     "sys.sum_updates": "{n} Aktualisierungen",
@@ -1242,6 +1252,8 @@
     "notify.sys_title_plural": "{host}: {count} Systemaktualisierungen verfügbar",
     "notify.sys_reboot_title": "{host}: Neustart erforderlich",
     "notify.sys_security": "{count} davon sind Sicherheitskorrekturen",
-    "notify.sys_reboot": "Zum Abschluss ist ein Neustart erforderlich."
+    "notify.sys_reboot": "Zum Abschluss ist ein Neustart erforderlich.",
+    "notify.sys_firmware_title": "{host}: OpenWrt {latest} verfügbar",
+    "notify.sys_firmware": "Neue OpenWrt-Firmware: {latest}."
 }
 }
