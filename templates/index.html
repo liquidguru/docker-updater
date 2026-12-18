@@ -2424,6 +2424,7 @@
   function renderMarkdown(md) {
     if (!md) return `<em style="color:var(--muted)">${t('changelog.no_body')}</em>`;
     return md.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;')
       .replace(/^#{1,3} (.+)$/gm,'<strong>$1</strong>')
       .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
       .replace(/`([^`]+)`/g,'<code>$1</code>')

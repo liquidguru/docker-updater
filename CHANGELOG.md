@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.5.1] — 2026-12-18
+
+### Security
+- **Release notes in "What's new" could run script in the dashboard.** The notes come from whoever publishes an image, and a link in them could carry quote characters that broke out of the link's address and added an event handler (for example run on hover). Quotes are now escaped, so a note can no longer add anything to a link. Exploiting it needed an image author's release notes, an update pending for that image, and you opening "What's new" and hovering the link. Reported privately by Ugur Celik (ucsurf).
+
 ## [2.5.0] — 2026-12-18
 
 ### Added

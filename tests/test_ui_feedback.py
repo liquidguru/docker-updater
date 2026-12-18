@@ -175,5 +175,36 @@ const fetch = async (url, opts) => {
         self.assertTrue(out["refresh"])
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ChangelogMarkdownTests(unittest.TestCase):
+    """Release notes come from whoever publishes the image, so they are untrusted."""
+
+    def _render(self, payload):
+        return _run(_fn("renderMarkdown") + """
+out.html = renderMarkdown(%s);
+console.log(JSON.stringify(out));
+""" % json.dumps(payload))["html"]
+
+    def test_link_url_cannot_break_out_of_the_href(self):
+        for payload in (
+            '[x](https://example.test/" onmouseover="document.title=1)',
+            "[x](https://example.test/' onmouseover='document.title=1)",
+        ):
+            html = self._render(payload)
+            # The whole tag must be href + the two fixed attributes, with no
+            # raw quote inside the href value that could start a new attribute.
+            self.assertRegex(html, r"""^<a href="[^"']*" target="_blank" rel="noopener">x</a>$""")
+
+    def test_normal_links_and_markup_still_render(self):
+        html = self._render("## Title\n**bold** [notes](https://github.com/o/r/releases/tag/v1)\n- item")
+        self.assertIn("<strong>Title</strong>", html)
+        self.assertIn("<strong>bold</strong>", html)
+        self.assertIn('<a href="https://github.com/o/r/releases/tag/v1" target="_blank" rel="noopener">notes</a>', html)
+        self.assertIn("• item", html)
+
+    def test_html_tags_are_still_escaped(self):
+        self.assertIn("&lt;img src=x onerror=1&gt;", self._render("<img src=x onerror=1>"))
+
+
 if __name__ == "__main__":
     unittest.main()
