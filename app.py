@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.5.1"
+APP_VERSION          = "2.6.0"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -2885,27 +2885,32 @@ def _sys_notification(target: dict, info: dict) -> tuple[str, str]:
 def check_system_updates(notify: bool = False) -> None:
     """Check every machine; on a notifying check, announce each machine's set of
     updates once (and a pending reboot), not on every run."""
-    for target in load_sys_targets():
-        try:
-            st = check_system_target(target)
-            info = st.get("info") or {}
-            fp = _sys_fingerprint(info) if st.get("status") == "online" else None
-            print(f"[checker:sys:{target['id']}] {st.get('status')} — "
-                  f"{len(info.get('packages', []))} package update(s)"
-                  + (", reboot pending" if info.get("reboot_required") else ""))
-            if fp is None:
-                continue
-            if not fp:
-                if st.pop("notified_fp", None) is not None:
-                    save_sys_state(target["id"], st)
-                continue
-            if notify and st.get("notified_fp") != fp:
-                title, body = _sys_notification(target, info)
-                if send_notification(title=title, body=body):
-                    st["notified_fp"] = fp
-                    save_sys_state(target["id"], st)
-        except Exception as e:
-            print(f"[checker:sys:{target.get('id')}] failed: {e}")
+    # The list is read again after each pass: a machine added while a check is running would
+    # otherwise wait for the next one, because a second manual check does not start.
+    checked: set[str] = set()
+    while targets := [t for t in load_sys_targets() if t["id"] not in checked]:
+        for target in targets:
+            checked.add(target["id"])
+            try:
+                st = check_system_target(target)
+                info = st.get("info") or {}
+                fp = _sys_fingerprint(info) if st.get("status") == "online" else None
+                print(f"[checker:sys:{target['id']}] {st.get('status')} — "
+                      f"{len(info.get('packages', []))} package update(s)"
+                      + (", reboot pending" if info.get("reboot_required") else ""))
+                if fp is None:
+                    continue
+                if not fp:
+                    if st.pop("notified_fp", None) is not None:
+                        save_sys_state(target["id"], st)
+                    continue
+                if notify and st.get("notified_fp") != fp:
+                    title, body = _sys_notification(target, info)
+                    if send_notification(title=title, body=body):
+                        st["notified_fp"] = fp
+                        save_sys_state(target["id"], st)
+            except Exception as e:
+                print(f"[checker:sys:{target.get('id')}] failed: {e}")
 
 
 _sys_check_lock = threading.Lock()
@@ -5079,6 +5084,7 @@ def api_settings_get():
         "check_images_without_digest": images_without_digest_enabled(state),
         "theme":          state.get("theme", DEFAULT_THEME),
         "themes":         THEMES,
+        "show_summary":   state.get("show_summary", True),
         "check_schedule": state.get("check_schedule") or _default_schedule_from_env(),
         "schedule_source": "settings" if state.get("check_schedule") else "env",
         "check_time_env": CHECK_TIME.strip(),
@@ -5126,6 +5132,8 @@ def api_settings_post():
                 _forget_system_updates()
         if "theme" in data and data["theme"] in THEMES:
             state["theme"] = data["theme"]
+        if "show_summary" in data:
+            state["show_summary"] = bool(data["show_summary"])
         if "check_schedule" in data:
             state["check_schedule"] = data["check_schedule"]
         # Language: ui_language is a manual override (en/zh-CN/de); null clears it.

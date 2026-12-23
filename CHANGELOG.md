@@ -2,6 +2,21 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.6.0] — 2026-12-23
+
+### Changed
+- **New look, in the style of Windows 11.** The menu is now down the left side (along the bottom on a phone). Updates, Deferred, Up to Date, Unchecked and All are filters on one **Containers** page. The six themes remain; Dark and Light have new colours.
+- **The check button says what it checks** ("Check Containers" or "Check System"), and is no longer shown on Backups, Hosts or Settings.
+
+### Added
+- **Search** on the container lists.
+- **Comfortable or compact rows**, remembered for each list in your browser.
+- **Summary cards** (updates ready, hosts online, backups kept) above the list on wider screens, with a switch in Settings to hide them. The System tab has one for each machine, showing whether it has updates; a click opens its details. The machine cards also show on phones, two across, and can be folded away.
+
+### Fixed
+- A machine added while a System check was running was not checked until the next one.
+- A Windows machine waiting for a restart now says why in plain words instead of "Component servicing".
+
 ## [2.5.1] — 2026-12-18
 
 ### Security

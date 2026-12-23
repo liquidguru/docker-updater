@@ -346,6 +346,19 @@ class CheckTests(SysBase):
         self.check(status_json([pkg("tzdata")]))
         self.assertEqual(len(self.sent), 2)
 
+    def test_a_machine_added_during_a_check_is_checked_by_that_run(self):
+        first, added = {"id": "a"}, {"id": "b"}
+        targets, seen = [first], []
+        def check(target):
+            seen.append(target["id"])
+            if added not in targets:
+                targets.append(added)          # added while the first one is being checked
+            return {"status": "offline"}
+        with mock.patch.object(self.mod, "load_sys_targets", side_effect=lambda: list(targets)), \
+             mock.patch.object(self.mod, "check_system_target", side_effect=check):
+            self.mod.check_system_updates()
+        self.assertEqual(seen, ["a", "b"], "each once, including the new one")
+
     def test_pending_reboot_alone_is_announced(self):
         self.check(status_json([], reboot=True))
         self.assertEqual(len(self.sent), 1)

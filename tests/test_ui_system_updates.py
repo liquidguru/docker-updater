@@ -70,7 +70,7 @@ out.win = sysMachineHtml(machine({kind: 'windows', name: 'mypc'}, {os: 'Microsof
   unattended_upgrades: null, stale: false, reboot_required: false,
   packages: [pkg({name: '2026-11 Cumulative Update (KB5001)', from: '', to: 'KB5001', security: true, reboot_hint: true})]}), null);
 out.winReboot = sysMachineHtml(machine({kind: 'windows'}, {os: 'Windows', kernel: '', stale: false, reboot_required: true,
-  reboot_reasons: ['Windows Update'], packages: []}), null);
+  reboot_reasons: ['Windows Update', 'Component servicing'], packages: []}), null);
 out.winStale = sysMachineHtml(machine({kind: 'windows'}, {os: 'Windows', kernel: '', stale: true, packages: []}), null);
 out.nasReboot = sysMachineHtml(machine({kind: 'dsm'}, {os: 'DSM', kernel: '', stale: false, reboot_required: false, packages: []}), null);
 out.aptReboot = sysMachineHtml(machine({}, {reboot_required: true, reboot_reasons: ['linux-image']}), null);
@@ -367,7 +367,8 @@ class SystemUpdatesUiTests(unittest.TestCase):
     def test_a_pending_windows_reboot_is_reported_without_a_reboot_button(self):
         html = self.out["winReboot"]
         self.assertIn("Reboot required", html)
-        self.assertIn("Because of: Windows Update", html)
+        self.assertIn("Because of: Windows Update, a Windows update or feature change that a restart will finish", html)
+        self.assertNotIn("Component servicing", html, "said in plain words")
         self.assertNotIn("sysReboot(", html)
         self.assertNotIn("Reboot…", html)
         self.assertIn("sysReboot('dock')", self.out["aptReboot"], "an apt machine still has its Reboot button")
@@ -578,22 +579,22 @@ class CheckBannerTests(unittest.TestCase):
         assert r.returncode == 0, r.stderr
         cls.o = json.loads(r.stdout)
 
-    def test_with_the_option_off_it_is_the_plain_button_and_container_banner(self):
-        self.assertEqual(self.o["off"], {"dock": True, "sysb": False, "label": "Check Now", "disabled": True})
+    def test_with_the_option_off_it_checks_containers(self):
+        self.assertEqual(self.o["off"], {"dock": True, "sysb": False, "label": "Check Containers", "disabled": True})
 
     def test_container_tabs_show_the_container_banner_and_button(self):
         o = self.o["dockerTab"]
-        self.assertEqual((o["dock"], o["sysb"], o["label"]), (True, False, "Check Docker Now"))
+        self.assertEqual((o["dock"], o["sysb"], o["label"]), (True, False, "Check Containers"))
 
     def test_the_system_tab_shows_the_system_banner_and_button(self):
         o = self.o["systemTab"]
-        self.assertEqual((o["dock"], o["sysb"], o["label"]), (False, True, "Check System Now"))
+        self.assertEqual((o["dock"], o["sysb"], o["label"]), (False, True, "Check System"))
 
     def test_each_button_is_busy_only_for_its_own_check(self):
         self.assertTrue(self.o["systemTab"]["disabled"])
         self.assertFalse(self.o["sysIdle"]["disabled"], "a container scan must not lock the System button")
         self.assertFalse(self.o["dockIdle"]["disabled"], "a system check must not lock the Docker button")
-        self.assertEqual(self.o["hostsTab"]["label"], "Check Docker Now")
+        self.assertEqual(self.o["hostsTab"]["label"], "Check Containers")
 
 
 class UpdateLogTests(unittest.TestCase):

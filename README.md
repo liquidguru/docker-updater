@@ -18,6 +18,10 @@ Instead of automatically pulling and restarting containers the moment a new imag
 
 ![Hosts tab — local and remote Docker host management](screenshot-hosts.jpeg)
 
+![System tab — a card for each machine, with OS package updates, reboot and router firmware notices](screenshot-system.jpeg)
+
+![Phone layout — bottom navigation, with comfortable and compact container lists side by side](screenshot-mobile.jpeg)
+
 
 ## Authentication
 
@@ -121,7 +125,7 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - **Multi-arch image** — published for `linux/amd64` and `linux/arm64`, so it runs on x86 servers and ARM boards (Raspberry Pi, etc.)
 - **Imported image support (opt-in)** — containers using tagged images without registry digests appear in **Unchecked** with a reason by default, without registry lookups or an Update button. Enable **Settings → Also check images with no registry digest (imported offline or built locally)** to compare image IDs with the registry's config digest for the same platform. Off by default; enabling it checks local builds too
 - **Persistent state** — update history, deferred decisions, and last-check timestamps survive container restarts
-- **Themeable UI** — tabbed dashboard (Updates / Deferred / Backups / Up to Date / Unchecked / All / Hosts / Settings) with six themes to pick from in Settings: GitHub Dark, Midnight, Nord, Dracula, Carbon, and Light. Applies instantly and persists across restarts and updates
+- **Themeable UI** — a menu (Containers, System, Backups, Images, Hosts, Settings; System and Images appear when switched on), container lists filtered by Updates / Deferred / Up to Date / Unchecked / All with search and comfortable or compact rows, summary cards you can hide, a phone layout, and six themes to pick from in Settings: Dark, Midnight, Nord, Dracula, Carbon, and Light. Applies instantly and persists across restarts and updates
 
 ---
 
@@ -211,11 +215,11 @@ Save as `docker-compose.yml`, create a `data/` directory and the optional `.env`
 
 ## Themes
 
-**Settings → Appearance** offers six themes: **GitHub Dark** (default), **Midnight**, **Nord**, **Dracula**, **Carbon**, and **Light**. Pick one and it applies immediately; it's saved to `state.json` on your data volume, so it persists across restarts and image updates, and it's rendered server-side so the page never flashes the old theme on load.
+**Settings → Appearance** offers six themes: **Dark** (default), **Midnight**, **Nord**, **Dracula**, **Carbon**, and **Light**. Pick one and it applies immediately; it's saved to `state.json` on your data volume, so it persists across restarts and image updates, and it's rendered server-side so the page never flashes the old theme on load.
 
 Status colours keep their meaning in every theme — green always means good, red always means a problem — and are re-tuned per theme for contrast (Light uses darker greens and reds so they stay legible on a pale background).
 
-Adding your own is easy: each theme is a single `[data-theme="..."]` block of 11 CSS variables in `templates/index.html`; every translucent tint across the UI is derived from those via `color-mix()`. Add the block, then add the name to `THEMES` in `app.py`.
+Adding your own is easy: each theme is a single `[data-theme="..."]` block of 14 CSS properties in `templates/index.html`; every translucent tint across the UI is derived from those via `color-mix()`. Add the block, then add the name to `THEMES` in `app.py`.
 
 ---
 
@@ -331,7 +335,7 @@ The startup log states which is in effect:
 
 ## Push notifications
 
-Push notifications are **only sent by the scheduled check** when updates are found. Startup scans and manual "Check Now" are always silent — so restarting the container never floods your phone.
+Push notifications are **only sent by the scheduled check** when updates are found. Startup scans and manual checks are always silent — so restarting the container never floods your phone.
 
 ### Auto-setup (default)
 
@@ -463,8 +467,8 @@ What you get:
 - The output of an update stays on screen until you press **Hide**, which is off while it is running.
 - One push notification per machine when a new set of updates appears or a reboot becomes pending — not one per check.
 - Each machine is a card you can fold away: click its name, or press Enter on it. A folded card keeps a one-line summary ("3 updates", "Up to date", "Offline", "Reboot required") and, on a Linux machine, its **Update all** button. Which cards are folded is remembered in your browser.
-- **Check System Now** gets a fresh answer from Linux and Windows machines (it runs `apt-get update` or the PC's scheduled task); a Synology re-reads the file its own task wrote; an OpenWrt router refreshes its package lists and reports what it would upgrade.
-- The System check is separate from the container check: it runs in its own thread, so a slow or unreachable machine never holds up your Docker updates or their notification. The System tab has its own **Check System Now** button and its own "Checking system updates…" banner; on every other tab the button and banner are for the containers (**Check Docker Now**). The scheduled and start-up checks do both.
+- **Check System** gets a fresh answer from Linux and Windows machines (it runs `apt-get update` or the PC's scheduled task); a Synology re-reads the file its own task wrote; an OpenWrt router refreshes its package lists and reports what it would upgrade.
+- The System check is separate from the container check: it runs in its own thread, so a slow or unreachable machine never holds up your Docker updates or their notification. The System tab has its own **Check System** button and its own "Checking system updates…" banner; on every other tab the button and banner are for the containers (**Check Docker Now**). The scheduled and start-up checks do both.
 
 ### Setting up a Linux machine (apt)
 
@@ -546,7 +550,7 @@ What the card shows:
 - A **DSM** row when DSM itself has an update waiting, and a row for each package that is out of date. There is no Update, Reboot or changelog button for a NAS — only a note to update in DSM. The server refuses those requests as well.
 - Packages are compared **the way Package Center does it**. Only stable releases count: a beta build is ignored, as Package Center ignores it unless you opt in to the beta channel. Synology's own catalogue and any **third-party package sources** you added (SynoCommunity, for example) are both asked, so those packages are checked too.
 - A package that appears in **no** source DSM can see cannot be checked. Expand the notice on the card to see the names of these packages.
-- **Check System Now** re-reads the file; it does not make the NAS ask Synology again. That happens when the scheduled task runs. If the file is more than 12 hours old the card warns that the task has stopped.
+- **Check System** re-reads the file; it does not make the NAS ask Synology again. That happens when the scheduled task runs. If the file is more than 12 hours old the card warns that the task has stopped.
 - One push notification per new set of updates, the same as for Linux machines.
 
 ### What the Synology key allows
@@ -608,7 +612,7 @@ What the card shows:
 
 - Each pending software update with its title and KB number, a **Security** badge and a **May need reboot** hint. A **Reboot required** banner appears when Windows has a restart waiting, without a button, and each row says "Update in Windows Update".
 - **Microsoft Defender definition updates** ("Security Intelligence Update …") are left out. They arrive several times a day and install themselves, so listing them would only be noise; add `-IncludeDefinitions` to the task's arguments to list them. Drivers are not listed either.
-- **Check System Now** runs the scheduled task on the PC and waits for it, so the answer is fresh — usually 20 to 60 seconds per PC. A PC that is off or asleep shows as offline, and the card warns when its file is more than 12 hours old.
+- **Check System** runs the scheduled task on the PC and waits for it, so the answer is fresh — usually 20 to 60 seconds per PC. A PC that is off or asleep shows as offline, and the card warns when its file is more than 12 hours old.
 - Windows Settings → Windows Update has its own "last checked" time. It only moves when a scan is started from Settings, not when something searches through the Windows Update interface, as this script does, so it can read hours old right after a check. Judge freshness by the card's "Checked …" time instead.
 - Debloat tools have been known to uninstall the OpenSSH Server capability at boot. If a PC suddenly shows offline and `Get-Service sshd` says the service does not exist, look for such a boot task before blaming Windows Update.
 
@@ -650,7 +654,7 @@ What the card shows:
 
 - The packages `apk upgrade` would change, with the installed and the new version, and a note that updates are installed on the router. A package that an upgrade needs but the router does not have yet is listed with only its new version. There is no Update, Reboot or changelog button, and no Security badge: OpenWrt does not mark security updates.
 - A notice when apk itself has an update waiting: it is installed first, so the list may change afterwards.
-- **Check System Now** makes the router refresh its package lists, so the answer is fresh. A router that cannot reach its package servers, or whose answer cannot be read completely, shows as offline with the reason. docker-updater never reports "up to date" unless both apk steps succeeded and every step of the simulation was understood.
+- **Check System** makes the router refresh its package lists, so the answer is fresh. A router that cannot reach its package servers, or whose answer cannot be read completely, shows as offline with the reason. docker-updater never reports "up to date" unless both apk steps succeeded and every step of the simulation was understood.
 - One push notification per new set of upgrades, the same as for Linux machines.
 - Upgrading core packages one at a time can leave a router half-updated, and a router update can restart its network. That is why this is read-only: you choose when.
 

@@ -13,104 +13,155 @@
   /* Themes. Each defines the full palette; status colours keep their meaning
      (green = good, red = bad) and are only re-tuned for contrast against that
      theme's background. All the translucent tints across the UI derive from
-     these via color-mix(), so a theme only ever needs these 11 values. */
+     these via color-mix(). --mica is the window behind the menu, --bg the page
+     layer on top of it, --surface a card. */
   :root, [data-theme="github"] {
-    --bg: #0d1117; --surface: #161b22; --surface2: #21262d;
-    --border: #30363d; --text: #e6edf3; --muted: #7d8590;
-    --green: #3fb950; --orange: #d29922; --blue: #58a6ff;
-    --red: #f85149; --purple: #bc8cff;
+    color-scheme:dark;
+    --mica:#202020; --bg:#272727; --surface:#323232; --surface2:#3d3d3d;
+    --border:#ffffff1a; --text:#ffffff; --muted:#a6a6a6;
+    --green:#6ccb5f; --orange:#fce100; --blue:#4cc2ff;
+    --red:#ff8a80; --purple:#c9a0ff; --acc:#4cc2ff; --on-acc:#00121f;
   }
   [data-theme="midnight"] {
-    --bg: #070b14; --surface: #0e1526; --surface2: #172136;
-    --border: #24314d; --text: #e3e9f5; --muted: #7a88a8;
-    --green: #3fd07f; --orange: #e8a33d; --blue: #5b9dff;
-    --red: #ff6b63; --purple: #b98cff;
+    color-scheme:dark;
+    --mica:#070b14; --bg:#0e1526; --surface:#172136; --surface2:#212e4a;
+    --border:#2b3a59; --text:#e3e9f5; --muted:#8b99ba;
+    --green:#3fd07f; --orange:#e8a33d; --blue:#5b9dff;
+    --red:#ff6b63; --purple:#b98cff; --acc:#5b9dff; --on-acc:#04122b;
   }
   [data-theme="nord"] {
-    --bg: #2e3440; --surface: #3b4252; --surface2: #434c5e;
-    --border: #4c566a; --text: #eceff4; --muted: #9aa5b8;
-    --green: #a3be8c; --orange: #ebcb8b; --blue: #88c0d0;
-    --red: #bf616a; --purple: #b48ead;
+    color-scheme:dark;
+    --mica:#2e3440; --bg:#353c4a; --surface:#3f4758; --surface2:#4a5367;
+    --border:#56617a; --text:#eceff4; --muted:#b4bed0;
+    --green:#a3be8c; --orange:#ebcb8b; --blue:#88c0d0;
+    --red:#eba0a8; --purple:#e0c6dc; --acc:#88c0d0; --on-acc:#122129;
   }
   [data-theme="dracula"] {
-    --bg: #21222c; --surface: #282a36; --surface2: #343746;
-    --border: #44475a; --text: #f8f8f2; --muted: #8f92a8;
-    --green: #50fa7b; --orange: #ffb86c; --blue: #8be9fd;
-    --red: #ff5555; --purple: #bd93f9;
+    color-scheme:dark;
+    --mica:#21222c; --bg:#282a36; --surface:#343746; --surface2:#404355;
+    --border:#4b4f66; --text:#f8f8f2; --muted:#a6a9bd;
+    --green:#50fa7b; --orange:#ffb86c; --blue:#8be9fd;
+    --red:#ff7777; --purple:#bd93f9; --acc:#bd93f9; --on-acc:#190d33;
   }
   [data-theme="carbon"] {
-    --bg: #131313; --surface: #1c1c1c; --surface2: #272727;
-    --border: #3a3a3a; --text: #ededed; --muted: #8a8a8a;
-    --green: #4bb865; --orange: #d99e2b; --blue: #6ba7e8;
-    --red: #e5534b; --purple: #a986e0;
+    color-scheme:dark;
+    --mica:#131313; --bg:#1c1c1c; --surface:#272727; --surface2:#333333;
+    --border:#3d3d3d; --text:#ededed; --muted:#9a9a9a;
+    --green:#4bb865; --orange:#d99e2b; --blue:#6ba7e8;
+    --red:#ef6a62; --purple:#a986e0; --acc:#6ba7e8; --on-acc:#061627;
   }
   /* Light: status colours darkened so they stay legible on a pale background. */
   [data-theme="light"] {
-    --bg: #ffffff; --surface: #f6f8fa; --surface2: #eaeef2;
-    --border: #d0d7de; --text: #1f2328; --muted: #656d76;
-    --green: #1a7f37; --orange: #9a6700; --blue: #0969da;
-    --red: #cf222e; --purple: #8250df;
+    color-scheme:light;
+    --mica:#f3f3f3; --bg:#f9f9f9; --surface:#ffffff; --surface2:#f0f0f0;
+    --border:#00000017; --text:#1a1a1a; --muted:#616161;
+    --green:#0f7b0f; --orange:#8a5a00; --blue:#005fb8;
+    --red:#c42b1c; --purple:#6b3fa0; --acc:#005fb8; --on-acc:#ffffff;
   }
-  body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; font-size:14px; line-height:1.5; min-height:100vh; }
+  :root { --fg:var(--text); --input-bg:var(--surface2); }
+  html, body { height:100%; }
+  body { display:flex; overflow:hidden; background:var(--mica); color:var(--text); font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
 
-  header { background:var(--surface); border-bottom:1px solid var(--border); padding:14px 24px; position:sticky; top:0; z-index:100; }
-  .header-row { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
-  .header-row h1 { font-size:16px; font-weight:600; white-space:nowrap; }
-  .app-version { font-size:11px; font-weight:500; color:var(--muted); text-decoration:none; vertical-align:middle; }
+  .side { width:224px; flex:none; display:flex; flex-direction:column; gap:2px; padding:8px 4px; }
+  .brand { display:flex; align-items:center; gap:8px; padding:8px 12px 14px; font-weight:600; white-space:nowrap; }
+  .side-grow { flex:1; }
+  .side svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }
+  .side .nav { display:flex; align-items:center; gap:14px; width:100%; padding:8px 12px; border:0; border-radius:4px; background:none; color:var(--text); text-align:left; font-size:14px; position:relative; }
+  .side .nav:hover, .side .nav.active { background:color-mix(in srgb, var(--text) 7%, transparent); filter:none; }
+  .side .nav.active::before { content:""; position:absolute; left:0; top:10px; bottom:10px; width:3px; border-radius:2px; background:var(--acc); }
+  .side .nav-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .side .nav .badge { display:inline-block; margin-left:auto; padding:0 7px; border-radius:10px; background:var(--surface2); color:var(--text); font-size:12px; font-weight:600; }
+  .side .nav .badge.hot { background:var(--acc); color:var(--on-acc); }
+  .tab .badge { display:inline-block; background:var(--surface2); border-radius:10px; padding:0 7px; font-size:12px; margin-left:4px; font-weight:600; color:var(--text); }
+
+  .shell { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--bg); border-top:1px solid var(--border); border-left:1px solid var(--border); border-top-left-radius:8px; }
+  header { padding:18px 32px 12px; flex:none; }
+  .header-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; max-width:1100px; margin:0 auto; }
+  .header-row h1 { font:600 28px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif; margin-right:auto; }
+  .app-version { font-size:11px; font-weight:400; color:var(--muted); text-decoration:none; }
   .app-version:hover { color:var(--text); }
-  .header-stats { display:flex; gap:12px; flex:1; flex-wrap:wrap; }
-  .stat-chip { display:flex; align-items:center; gap:5px; background:var(--surface2); border:1px solid var(--border); border-radius:20px; padding:2px 10px; font-size:12px; }
-  .stat-chip .dot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
-  .header-right { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+  .phone-version { display:none; }
   .last-check { font-size:12px; color:var(--muted); }
 
-  button { cursor:pointer; font-family:inherit; font-size:13px; border:none; border-radius:6px; padding:5px 14px; transition:opacity .15s,filter .15s; }
-  button:hover { filter:brightness(1.15); }
+  button { cursor:pointer; font-family:inherit; font-size:13px; border:1px solid transparent; border-radius:4px; padding:5px 14px; transition:opacity .15s,filter .15s; }
+  button:hover { filter:brightness(1.12); }
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
-    outline:2px solid var(--blue); outline-offset:2px;
+    outline:2px solid var(--acc); outline-offset:2px;
   }
   button:disabled { opacity:.45; cursor:default; filter:none; }
-  .btn-primary   { background:#238636; color:#fff; }
-  .btn-secondary { background:transparent; border:1px solid var(--border); color:var(--text); }
+  .btn-primary   { background:var(--acc); color:var(--on-acc); font-weight:600; }
+  .btn-secondary { background:color-mix(in srgb, var(--text) 6%, transparent); border-color:var(--border); color:var(--text); }
   .btn-ghost     { background:transparent; color:var(--muted); padding:5px 8px; }
-  .btn-check     { background:#1f6feb; color:#fff; }
-  .btn-danger    { background:transparent; border:1px solid var(--red); color:var(--red); }
-  .btn-sm        { padding:3px 10px; font-size:12px; }
-  .btn-link      { background:transparent; color:var(--blue); padding:0; font-size:12px; text-decoration:underline; text-underline-offset:2px; }
+  .btn-check     { background:var(--acc); color:var(--on-acc); font-weight:600; min-height:32px; }
+  .btn-danger    { background:transparent; border-color:var(--red); color:var(--red); }
+  .btn-sm        { padding:3px 10px; font-size:12px; min-height:28px; }
+  .btn-link      { background:transparent; border:0; color:var(--blue); padding:0; font-size:12px; text-decoration:underline; text-underline-offset:2px; }
   .btn-link:hover { filter:none; opacity:.8; }
 
-  .tabs { display:flex; gap:4px; padding:12px 24px 0; border-bottom:1px solid var(--border); background:var(--surface); flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
-  .tabs::-webkit-scrollbar { display:none; }
-  .tab { padding:6px 14px; border-radius:6px 6px 0 0; cursor:pointer; font-size:13px; color:var(--muted); border:1px solid transparent; border-bottom:none; background:transparent; position:relative; bottom:-1px; white-space:nowrap; flex-shrink:0; }
-  .tab:hover { color:var(--text); background:var(--surface2); }
-  .tab.active { color:var(--text); background:var(--bg); border-color:var(--border); }
-  .tab .badge { display:inline-block; background:var(--surface2); border-radius:10px; padding:0 6px; font-size:12px; margin-left:4px; font-weight:600; color:var(--text); }
-  .tab.active .badge { background:var(--border); }
+  .chips { display:flex; gap:4px; border-bottom:1px solid var(--border); margin-bottom:8px; overflow-x:auto; scrollbar-width:none; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chips .tab { background:none; border:0; border-bottom:3px solid transparent; border-radius:0; color:var(--muted); padding:8px 10px; white-space:nowrap; flex-shrink:0; }
+  .chips .tab:hover { color:var(--text); filter:none; }
+  .chips .tab.active { color:var(--text); border-bottom-color:var(--acc); }
+  .chips .tab .badge { background:none; color:var(--text); opacity:.7; padding:0; font-size:11px; font-weight:400; }
 
-  main { max-width:960px; margin:0 auto; padding:20px 24px 60px; }
+  .summary { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px; }
+  .summary:empty { display:none; }
+  .summary-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:12px 16px; min-width:0; }
+  .summary-card span { display:block; color:var(--muted); }
+  .summary-card b { display:block; font-size:22px; font-weight:600; }
+  .summary-card small { display:block; color:var(--muted); font-size:12px; }
+  .summary.machines { grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); }
+  .summary.machines b { font-size:20px; white-space:nowrap; }
+  button.summary-card { font:inherit; color:inherit; text-align:left; cursor:pointer; overflow:hidden; }
+  button.summary-card:hover { border-color:var(--acc); }
+  .summary-toggle { display:none; grid-column:1/-1; gap:8px; align-items:center; background:none; border:0; padding:4px 2px; font:inherit; font-size:13px; color:var(--muted); text-align:left; cursor:pointer; }
+  button.summary-card:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+
+  .list-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; min-height:34px; }
+  .list-tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-left:auto; }
+  .density { display:flex; }
+  .density button { border-color:var(--border); border-radius:0; background:transparent; color:var(--muted); min-height:30px; }
+  .density button:first-child { border-radius:4px 0 0 4px; }
+  .density button:last-child { border-radius:0 4px 4px 0; border-left:0; }
+  .density button.on { background:color-mix(in srgb, var(--acc) 20%, transparent); color:var(--text); }
+  .search { background:var(--surface); border:1px solid var(--border); border-bottom-color:var(--muted); border-radius:4px; padding:5px 10px; min-height:30px; width:220px; color:var(--text); font:13px inherit; font-family:inherit; }
+
+  main { flex:1; min-height:0; overflow-y:auto; padding:0 32px 60px; scrollbar-width:thin; scrollbar-gutter:stable; }
+  header { overflow:hidden; scrollbar-gutter:stable; scrollbar-width:thin; }
+  .wrap { max-width:1100px; margin:0 auto; }
 
   .empty { text-align:center; padding:48px 24px; color:var(--muted); }
   .empty .emoji { font-size:36px; display:block; margin-bottom:10px; }
 
-  .select-toolbar { display:flex; align-items:center; gap:10px; padding:8px 14px; background:var(--surface); border:1px solid var(--border); border-radius:8px; margin-bottom:8px; }
+  .select-toolbar { display:flex; align-items:center; gap:10px; padding:0 8px; }
   .select-toolbar.hidden { display:none; }
   .select-toolbar label { cursor:pointer; font-size:13px; user-select:none; }
   .select-divider { width:1px; height:16px; background:var(--border); margin:0 2px; }
-  input[type="checkbox"] { width:15px; height:15px; cursor:pointer; accent-color:var(--orange); flex-shrink:0; }
+  input[type="checkbox"] { width:16px; height:16px; cursor:pointer; accent-color:var(--acc); flex-shrink:0; }
 
-  .container-list { display:flex; flex-direction:column; gap:8px; }
-  .container-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:12px 16px; display:grid; grid-template-columns:1fr auto; gap:8px 12px; align-items:center; transition:background .1s,border-color .1s; }
+  .container-list { display:flex; flex-direction:column; }
+  .container-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:12px 16px; margin-bottom:6px; display:grid; grid-template-columns:1fr auto; gap:8px 12px; align-items:center; transition:background .1s; }
   .container-card.has-cb  { grid-template-columns:auto 1fr auto; }
-  .container-card.status-update   { border-left:3px solid var(--orange); }
-  .container-card.status-ok       { border-left:3px solid var(--green); }
-  .container-card.status-deferred { border-left:3px solid var(--blue); }
-  .container-card.status-unknown  { border-left:3px solid var(--border); }
-  .container-card.updating        { border-left:3px solid var(--purple); }
-  .container-card.selected { background:color-mix(in srgb, var(--orange) 6%, transparent); border-color:color-mix(in srgb, var(--orange) 45%, transparent); }
+  .container-card:hover { background:color-mix(in srgb, var(--text) 4%, var(--surface)); }
+  .container-card.selected { background:color-mix(in srgb, var(--acc) 12%, var(--surface)); }
+  /* The main list is one panel of rows. Elsewhere (backups, images, system) a card stands alone. */
+  .container-list:not(:empty) { background:var(--surface); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+  .container-list > .container-card { border:0; border-top:1px solid var(--border); border-radius:0; margin:0; }
+  .container-list > .container-card:first-child { border-top:0; }
+  .container-list.compact > .container-card { padding:3px 14px; min-height:38px; }
+  .container-list.compact .card-info { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .container-list.compact .card-name { margin:0; font-weight:400; }
+  .container-list.compact .card-image,
+  .container-list.compact .meta-when,
+  .container-list.compact .size-chip,
+  .container-list.compact .sep { display:none; }
+  .container-list.compact .card-meta { margin:0; }
+  .container-list.compact .pull-progress { flex-basis:100%; margin-top:0; }
 
   .card-cb-wrap { display:flex; align-items:center; padding-right:2px; }
   .card-info { min-width:0; }
-  .card-name { font-weight:600; font-size:14px; margin-bottom:2px; }
+  .card-name { font-weight:600; font-size:14px; margin-bottom:2px; overflow-wrap:anywhere; }
   .card-image { font-family:'Cascadia Code','Fira Code',Consolas,monospace; font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .card-meta { font-size:11px; color:var(--muted); margin-top:3px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   /* Live pull status on a card that is updating: what it's doing and how far along */
@@ -131,7 +182,7 @@
   .images-pull { margin-top:3px; font-size:12px; color:var(--muted); }
   .images-pull code { font-family:monospace; background:var(--surface2); border:1px solid var(--border); border-radius:4px; padding:1px 6px; color:var(--text); user-select:all; }
   .badge-security { background:color-mix(in srgb, var(--red) 14%, transparent); color:var(--red); border:1px solid color-mix(in srgb, var(--red) 30%, transparent); }
-  .sys-machine { margin-bottom:22px; }
+  .sys-machine { margin-bottom:8px; background:color-mix(in srgb, var(--surface) 55%, var(--bg)); border:1px solid var(--border); border-radius:8px; padding:8px 14px 6px; }
   .sys-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:4px 0 8px; }
   .sys-head h3 { margin:0; font-size:15px; }
   .sys-title { display:flex; align-items:center; gap:10px; flex-wrap:wrap; cursor:pointer; user-select:none; }
@@ -162,7 +213,7 @@
   .size-chip-dl { color:var(--blue); margin-left:-2px; }
   .layers-chip { color:var(--muted); margin-left:-2px; }
 
-  .badge-status { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:600; padding:2px 8px; border-radius:20px; text-transform:uppercase; letter-spacing:.4px; }
+  .badge-status { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; padding:1px 8px; border-radius:4px; }
   .badge-update   { background:color-mix(in srgb, var(--orange) 15%, transparent); color:var(--orange); border:1px solid color-mix(in srgb, var(--orange) 30%, transparent); }
   .badge-ok       { background:color-mix(in srgb, var(--green) 12%, transparent);  color:var(--green);  border:1px solid color-mix(in srgb, var(--green) 25%, transparent); }
   .badge-deferred { background:color-mix(in srgb, var(--blue) 12%, transparent); color:var(--blue);   border:1px solid color-mix(in srgb, var(--blue) 25%, transparent); }
@@ -173,9 +224,12 @@
   .spinner { width:12px; height:12px; border:2px solid color-mix(in srgb, var(--purple) 30%, transparent); border-top-color:var(--purple); border-radius:50%; animation:spin .7s linear infinite; display:inline-block; }
   @keyframes spin { to { transform:rotate(360deg); } }
 
-  .section-title { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:28px 0 10px; padding-bottom:6px; border-bottom:1px solid var(--border); }
-  .history-list { display:flex; flex-direction:column; gap:4px; }
-  .history-item { display:flex; align-items:center; gap:8px; padding:7px 12px; background:var(--surface); border:1px solid var(--border); border-radius:6px; font-size:13px; }
+  .section-title { font-size:14px; font-weight:600; color:var(--text); margin:24px 0 8px; }
+  .history-list { display:flex; flex-direction:column; }
+  .history-item { display:flex; align-items:center; gap:8px; padding:6px 14px; background:var(--surface); border:1px solid var(--border); border-bottom-width:0; font-size:13px; }
+  .history-item:first-child { border-radius:8px 8px 0 0; }
+  .history-item:last-child { border-radius:0 0 8px 8px; border-bottom-width:1px; }
+  .history-item:only-child { border-radius:8px; }
   .history-name { font-weight:500; flex:1; min-width:0; }
   .history-image { font-family:monospace; font-size:11px; color:var(--muted); flex:2; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .history-time { font-size:11px; color:var(--muted); white-space:nowrap; width:62px; text-align:right; flex-shrink:0; }
@@ -197,10 +251,6 @@
   /* Host management */
   .host-list { display:flex; flex-direction:column; gap:8px; }
   .host-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px 16px; display:flex; align-items:center; gap:12px; }
-  .host-card.local { border-left:3px solid var(--green); }
-  .host-card.remote-online  { border-left:3px solid var(--blue); }
-  .host-card.remote-offline { border-left:3px solid var(--red); }
-  .host-card.remote-unknown { border-left:3px solid var(--border); }
   .host-info { flex:1; min-width:0; }
   .host-name { font-weight:600; font-size:14px; }
   .host-url  { font-family:monospace; font-size:12px; color:var(--muted); margin-top:2px; }
@@ -256,34 +306,18 @@
   .setting-desc { font-size:12px; color:var(--muted); line-height:1.5; }
   .setting-note { font-size:11px; color:var(--muted); margin-top:8px; font-style:italic; }
   .toggle-wrap { display:flex; align-items:center; gap:8px; flex-shrink:0; }
-  .toggle { position:relative; display:inline-block; width:40px; height:22px; flex-shrink:0; }
+  .toggle { position:relative; display:inline-block; width:40px; height:20px; flex-shrink:0; }
   .toggle input { opacity:0; width:0; height:0; }
-  .toggle-slider { position:absolute; cursor:pointer; inset:0; background:var(--border); border-radius:22px; transition:.2s; }
-  .toggle-slider:before { position:absolute; content:""; height:16px; width:16px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:.2s; }
-  input:checked + .toggle-slider { background:var(--green); }
-  input:checked + .toggle-slider:before { transform:translateX(18px); }
+  .toggle-slider { position:absolute; cursor:pointer; inset:0; border:1px solid var(--muted); border-radius:10px; transition:.15s; }
+  .toggle-slider:before { position:absolute; content:""; height:12px; width:12px; left:3px; top:3px; background:var(--muted); border-radius:50%; transition:.15s; }
+  input:checked + .toggle-slider { background:var(--acc); border-color:var(--acc); }
+  input:checked + .toggle-slider:before { transform:translateX(20px); background:var(--on-acc); }
+  input:focus-visible + .toggle-slider { outline:2px solid var(--acc); outline-offset:2px; }
   .backup-options { margin-top:14px; padding-top:14px; border-top:1px solid var(--border); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
   .settings-card select { background:var(--surface2); border:1px solid var(--border); border-radius:6px; padding:5px 10px; font-size:13px; color:var(--text); font-family:inherit; }
   .badge-rollback { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:600; padding:2px 8px; border-radius:20px; background:color-mix(in srgb, var(--purple) 12%, transparent); color:var(--purple); border:1px solid color-mix(in srgb, var(--purple) 30%, transparent); }
 
   #checking-banner { display:none; background:color-mix(in srgb, var(--blue) 8%, transparent); border:1px solid color-mix(in srgb, var(--blue) 20%, transparent); border-radius:8px; padding:10px 16px; margin-bottom:12px; font-size:13px; color:var(--blue); align-items:center; gap:8px; }
-  /* Settings */
-  .settings-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:16px; margin-bottom:8px; }
-  .setting-row { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-  .setting-label { font-size:14px; font-weight:500; margin-bottom:3px; }
-  .setting-desc { font-size:12px; color:var(--muted); line-height:1.5; }
-  .setting-note { font-size:11px; color:var(--muted); margin-top:8px; font-style:italic; }
-  .toggle-wrap { display:flex; align-items:center; gap:8px; flex-shrink:0; }
-  .toggle { position:relative; display:inline-block; width:40px; height:22px; flex-shrink:0; }
-  .toggle input { opacity:0; width:0; height:0; }
-  .toggle-slider { position:absolute; cursor:pointer; inset:0; background:var(--border); border-radius:22px; transition:.2s; }
-  .toggle-slider:before { position:absolute; content:""; height:16px; width:16px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:.2s; }
-  input:checked + .toggle-slider { background:var(--green); }
-  input:checked + .toggle-slider:before { transform:translateX(18px); }
-  .backup-options { margin-top:14px; padding-top:14px; border-top:1px solid var(--border); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .settings-card select { background:var(--surface2); border:1px solid var(--border); border-radius:6px; padding:5px 10px; font-size:13px; color:var(--text); font-family:inherit; }
-  .badge-rollback { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:600; padding:2px 8px; border-radius:20px; background:color-mix(in srgb, var(--purple) 12%, transparent); color:var(--purple); border:1px solid color-mix(in srgb, var(--purple) 30%, transparent); }
-
   #checking-banner.visible { display:flex; }
   #offline-banner { display:none; background:color-mix(in srgb, var(--red) 9%, transparent); border:1px solid color-mix(in srgb, var(--red) 40%, transparent); border-radius:8px; padding:10px 16px; margin-bottom:12px; font-size:13px; }
   #offline-banner.visible { display:block; }
@@ -291,14 +325,44 @@
   #sys-checking-banner.visible { display:flex; }
   #notify-banner { display:none; background:color-mix(in srgb, var(--green) 8%, transparent); border:1px solid color-mix(in srgb, var(--green) 25%, transparent); border-radius:8px; padding:10px 16px; margin-bottom:12px; font-size:13px; color:var(--green); align-items:center; gap:10px; flex-wrap:wrap; }
   #notify-banner.visible { display:flex; }
+  @media (max-width: 900px) {
+    .summary:not(.machines) { display:none; }
+    .summary.machines { gap:6px; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); }
+    .summary.machines .summary-toggle { display:flex; }
+    .summary.machines.folded .summary-card { display:none; }
+    .summary.machines .summary-card { padding:7px 10px; }
+    .summary.machines b { font-size:16px; }
+    .summary.machines span, .summary.machines small { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  }
   @media (max-width: 640px) {
-    header { padding:12px 14px; }
-    .header-row { gap:10px; }
-    /* Wrap rather than scroll: a hidden sideways scroll left half the tabs unfindable. */
-    .tabs { padding:10px 12px 8px; gap:4px; flex-wrap:wrap; overflow-x:visible; }
-    .tab { padding:6px 10px; font-size:12px; bottom:0; border-radius:6px; border-bottom:1px solid transparent; }
-    .tab.active { border-bottom-color:var(--border); }
-    main { padding:16px 12px 60px; }
+    body { flex-direction:column; }
+    .shell { order:1; border:0; border-radius:0; }
+    .side { order:2; width:auto; flex-direction:row; gap:0; padding:2px 2px; border-top:1px solid var(--border); }
+    .side .brand, .side-grow { display:none; }
+    .side .nav { flex:1 1 0; min-width:0; flex-direction:column; justify-content:center; gap:2px; padding:6px 1px; font-size:11px; }
+    .side .nav-label { max-width:100%; }
+    .side .nav .badge { display:none; }
+    .side .nav .badge.hot { display:block; position:absolute; top:1px; left:calc(50% + 4px); margin:0; font-size:10px; padding:0 5px; }
+    .side .nav.active::before { left:35%; right:35%; top:auto; bottom:0; width:auto; height:3px; }
+    header { padding:12px 14px 8px; }
+    .header-row { gap:8px; }
+    .header-row h1 { font-size:22px; }
+    .phone-version { display:inline; }
+    /* Title and button share the first line; version and "checked" sit under them. */
+    .header-row #check-btn, .header-row #logout-form { order:1; }
+    .header-row .phone-version { order:2; }
+    .header-row .last-check { order:2; }
+    .header-row h1 + .phone-version { flex-basis:auto; }
+    .header-row::after { content:""; order:1; flex-basis:100%; margin-top:-8px; }
+    .container-list.compact .card-meta .btn-link { display:none; }
+    main { padding:0 12px 24px; }
+    header, main { scrollbar-gutter:auto; }
+    /* All five filters on one line; longer languages wrap rather than hide one off screen. */
+    .chips { flex-wrap:wrap; overflow-x:visible; gap:0; justify-content:space-between; }
+    .chips .tab { padding:8px 3px; font-size:13px; }
+    .chips .tab .badge { margin-left:2px; }
+    .list-tools { margin-left:0; width:100%; }
+    .search { flex:1; width:auto; min-width:0; }
     /* Stack the card: info on top, actions on their own row. Side by side the
        badge + Update + Defer + Logs cluster is wider than half a phone screen,
        so the info column collapsed to a sliver and every meta chip wrapped
@@ -308,6 +372,12 @@
     .card-actions { grid-column:1 / -1; justify-content:flex-start; }
     .card-meta { gap:6px 10px; }
     .card-meta .sep { display:none; }
+    .container-list.compact > .container-card { grid-template-columns:1fr auto; }
+    .container-list.compact > .container-card.has-cb { grid-template-columns:auto 1fr auto; }
+    .container-list.compact .card-actions { grid-column:auto; justify-content:flex-end; }
+    .container-list.compact .card-actions .btn-ghost,
+    .container-list.compact .card-actions .btn-secondary,
+    .container-list.compact .card-actions .badge-rollback { display:none; }
   }
   /* Text on tinted badges and red text reaches 4.5:1 in these two themes. */
   [data-theme="light"] .badge-ok { color:#116329; }
@@ -318,34 +388,32 @@
 </head>
 <body>
 
+<nav class="side">
+  <div class="brand">🐳 Docker Updater <a class="app-version" href="https://github.com/liquidguru/docker-updater/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n-title="app.view_changelog" title="View changelog">v{{ version }}</a></div>
+  <button class="nav active" id="nav-containers" onclick="switchTab(lastContainerTab)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5l6-3 6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6"/></svg><span class="nav-label" data-i18n="tab.containers">Containers</span> <span class="badge" id="nav-count-containers">0</span></button>
+  <button class="tab nav" data-tab="system" id="tab-system" style="display:none" onclick="switchTab('system')"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H2zM5 14h6M8 11v3"/></svg><span class="nav-label" data-i18n="tab.system">System</span> <span class="badge" id="tab-count-system">0</span></button>
+  <button class="tab nav" data-tab="backups" onclick="switchTab('backups')"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.7-4M2.5 2v3h3M8 5v3l2 1.5"/></svg><span class="nav-label" data-i18n="tab.backups">Backups</span> <span class="badge" id="tab-count-backups">0</span></button>
+  <button class="tab nav" data-tab="images" id="tab-images" style="display:none" onclick="switchTab('images')"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2zM2 11l4-4 3 3 2-2 3 3"/></svg><span class="nav-label" data-i18n="tab.images">Images</span> <span class="badge" id="tab-count-images">0</span></button>
+  <button class="tab nav" data-tab="hosts" onclick="switchTab('hosts')"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v4H2zM2 9.5h12v4H2zM4.5 4.5h.01M4.5 11.5h.01"/></svg><span class="nav-label" data-i18n="tab.hosts">Hosts</span> <span class="badge" id="tab-count-hosts">0</span></button>
+  <div class="side-grow"></div>
+  <button class="tab nav" data-tab="settings" onclick="switchTab('settings')"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg><span class="nav-label" data-i18n="tab.settings">Settings</span></button>
+</nav>
+
+<div class="shell">
 <header>
   <div class="header-row">
-    <h1>🐳 Docker Updater <a class="app-version" href="https://github.com/liquidguru/docker-updater/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n-title="app.view_changelog" title="View changelog">v{{ version }}</a></h1>
-    <div class="header-stats" id="header-stats"></div>
-    <div class="header-right">
-      <span class="last-check" id="last-check-label">—</span>
-      <button class="btn-check" id="check-btn" onclick="triggerCheck()">Check Now</button>
-      <form id="logout-form" method="post" action="/logout" style="display:{{ '' if auth_enabled else 'none' }};margin:0">
-        <button type="submit" class="btn-secondary btn-sm" data-i18n="btn.logout">Log out</button>
-      </form>
-    </div>
+    <h1 id="page-title" data-i18n="tab.containers">Containers</h1>
+    <a class="app-version phone-version" href="https://github.com/liquidguru/docker-updater/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n-title="app.view_changelog" title="View changelog">v{{ version }}</a>
+    <span class="last-check" id="last-check-label">—</span>
+    <button class="btn-check" id="check-btn" onclick="triggerCheck()">Check Containers</button>
+    <form id="logout-form" method="post" action="/logout" style="display:{{ '' if auth_enabled else 'none' }};margin:0">
+      <button type="submit" class="btn-secondary btn-sm" data-i18n="btn.logout">Log out</button>
+    </form>
   </div>
 </header>
 
-<div class="tabs">
-  <button class="tab active" data-tab="update"   onclick="switchTab('update')"><span data-i18n="tab.updates">Updates</span> <span class="badge" id="tab-count-update">0</span></button>
-  <button class="tab"        data-tab="deferred" onclick="switchTab('deferred')"><span data-i18n="tab.deferred">Deferred</span> <span class="badge" id="tab-count-deferred">0</span></button>
-  <button class="tab"        data-tab="backups"  onclick="switchTab('backups')"><span data-i18n="tab.backups">Backups</span> <span class="badge" id="tab-count-backups">0</span></button>
-  <button class="tab"        data-tab="ok"       onclick="switchTab('ok')"><span data-i18n="tab.up_to_date">Up to Date</span> <span class="badge" id="tab-count-ok">0</span></button>
-  <button class="tab"        data-tab="unknown"  onclick="switchTab('unknown')"><span data-i18n="tab.unchecked">Unchecked</span> <span class="badge" id="tab-count-unknown">0</span></button>
-  <button class="tab"        data-tab="all"      onclick="switchTab('all')"><span data-i18n="tab.all">All</span> <span class="badge" id="tab-count-all">0</span></button>
-  <button class="tab"        data-tab="images"   id="tab-images" style="display:none" onclick="switchTab('images')"><span data-i18n="tab.images">Images</span> <span class="badge" id="tab-count-images">0</span></button>
-  <button class="tab"        data-tab="system"   id="tab-system" style="display:none" onclick="switchTab('system')"><span data-i18n="tab.system">System</span> <span class="badge" id="tab-count-system">0</span></button>
-  <button class="tab"        data-tab="hosts"    onclick="switchTab('hosts')"><span data-i18n="tab.hosts">Hosts</span> <span class="badge" id="tab-count-hosts">0</span></button>
-  <button class="tab"        data-tab="settings" onclick="switchTab('settings')" data-i18n="tab.settings">Settings</button>
-</div>
-
 <main>
+<div class="wrap">
   <div id="offline-banner" role="status"></div>
   <div id="checking-banner"><span class="spinner"></span> <span data-i18n="banner.checking">Checking for updates…</span></div>
   <div id="sys-checking-banner"><span class="spinner"></span> <span data-i18n="banner.sys_checking">Checking system updates…</span></div>
@@ -358,13 +426,31 @@
     <button class="btn-ghost btn-sm" onclick="dismissNotifyBanner()" style="margin-left:auto" data-i18n-title="btn.dismiss" data-i18n-aria-label="btn.dismiss" aria-label="Dismiss">✕</button>
   </div>
 
+  <div id="summary" class="summary"></div>
+  <div id="chips" class="chips">
+      <button class="tab active" data-tab="update" onclick="switchTab('update')"><span data-i18n="tab.updates">Updates</span> <span class="badge" id="tab-count-update">0</span></button>
+      <button class="tab" data-tab="deferred" onclick="switchTab('deferred')"><span data-i18n="tab.deferred">Deferred</span> <span class="badge" id="tab-count-deferred">0</span></button>
+      <button class="tab" data-tab="ok" onclick="switchTab('ok')"><span data-i18n="tab.up_to_date">Up to Date</span> <span class="badge" id="tab-count-ok">0</span></button>
+      <button class="tab" data-tab="unknown" onclick="switchTab('unknown')"><span data-i18n="tab.unchecked">Unchecked</span> <span class="badge" id="tab-count-unknown">0</span></button>
+      <button class="tab" data-tab="all" onclick="switchTab('all')"><span data-i18n="tab.all">All</span> <span class="badge" id="tab-count-all">0</span></button>
+  </div>
+
+  <div id="list-bar" class="list-bar">
   <div id="select-toolbar" class="select-toolbar hidden">
     <input type="checkbox" id="select-all-cb" onchange="toggleSelectAll(this.checked)">
     <label for="select-all-cb" data-i18n="btn.select_all">Select all</label>
     <span class="select-divider"></span>
     <span id="select-count" style="color:var(--muted);font-size:12px" data-i18n="select.none_selected">0 selected</span>
-    <div style="flex:1"></div>
     <button class="btn-primary btn-sm" id="update-selected-btn" onclick="updateSelected()" disabled data-i18n="btn.update_selected_none">Update Selected (0)</button>
+  </div>
+    <div class="list-tools">
+      <span class="density" role="group" data-i18n-aria-label="list.density" aria-label="Row height">
+        <button type="button" data-d="comfy" onclick="setDensity('comfy')" data-i18n="list.comfortable">Comfortable</button>
+        <button type="button" data-d="compact" onclick="setDensity('compact')" data-i18n="list.compact">Compact</button>
+      </span>
+      <input class="search" id="search" type="search" oninput="onSearch(this.value)"
+             data-i18n-placeholder="list.search" data-i18n-aria-label="list.search" placeholder="Search containers" aria-label="Search containers">
+    </div>
   </div>
 
   <div id="container-list" class="container-list"></div>
@@ -377,7 +463,9 @@
 
   <div class="section-title" id="history-title" data-i18n="history.title">Recent Updates</div>
   <div id="history-list" class="history-list"></div>
+</div>
 </main>
+</div>
 
 <!-- Log modal -->
 <div class="modal-overlay" id="log-modal-overlay" onclick="closeLogModal(event)">
@@ -522,6 +610,12 @@
     _settings.theme = theme;
     await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ theme }) });
+  }
+
+  async function onSummaryToggle(show) {
+    _settings.show_summary = show;
+    await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ show_summary: show }) });
   }
 
   function collectSchedule() {
@@ -749,7 +843,7 @@
       banners.push(`<div class="sys-banner bad">⚠️ ${esc(t('sys.offline', {err: m.last_error || '?'}))}</div>`);
     }
     if (info.reboot_required && m.status !== 'rebooting') {
-      const why = (info.reboot_reasons || []).length ? ' ' + esc(t('sys.reboot_why', {pkgs: info.reboot_reasons.join(', ')})) : '';
+      const why = (info.reboot_reasons || []).length ? ' ' + esc(t('sys.reboot_why', {pkgs: info.reboot_reasons.map(r => r === 'Component servicing' ? t('sys.reason_servicing') : r).join(', ')})) : '';
       // No Reboot button for a machine that is only checked: the banner just says it is needed.
       banners.push(`<div class="sys-banner warn"><strong>${t('sys.reboot_required')}</strong>${why}${ro ? '' : `
         <button class="btn-secondary btn-sm" style="margin-left:auto" ${m.updating ? 'disabled' : ''}
@@ -797,7 +891,7 @@
     }
     const folded = sysCollapsed.has(m.id);
     const toggle = `onclick="sysToggle(${idArg})" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); sysToggle(${idArg}); }"`;
-    return `<div class="sys-machine">
+    return `<div class="sys-machine" data-machine="${id}">
       <div class="sys-head">
         <div class="sys-title" role="button" tabindex="0" aria-expanded="${folded ? 'false' : 'true'}" title="${esc(t(folded ? 'sys.expand' : 'sys.collapse'))}" ${toggle}>
           <span class="sys-chev">${folded ? '▸' : '▾'}</span><h3>${esc(m.name)}</h3>${summary}
@@ -1104,6 +1198,16 @@
             <option value="zh-CN" ${langMode==='zh-CN'?'selected':''}>${t('settings.lang_zh')}</option>
             ${I18N.availableLangs().includes('de') ? `<option value="de" ${langMode==='de'?'selected':''}>${t('settings.lang_de')}</option>` : ''}
           </select>
+        </div>
+        <div class="setting-row" style="margin-top:14px">
+          <div>
+            <div class="setting-label">${t('settings.summary_label')}</div>
+            <div class="setting-desc">${t('settings.summary_desc')}</div>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="show-summary" ${_settings.show_summary !== false ? 'checked' : ''} onchange="onSummaryToggle(this.checked)" aria-label="${esc(t('settings.summary_label'))}">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
       </div>
       <div class="section-title">${t('settings.schedule')}</div>
@@ -1813,6 +1917,155 @@
 
   // ── Render ────────────────────────────────────────────────────────────────
 
+  // ── Layout: menu, page title, summary cards, search, row height ──────────
+  const CONTAINER_TABS = ['update', 'deferred', 'ok', 'unknown', 'all'];
+  let lastContainerTab = 'update';
+  let searchText = '';
+  let lastDockerCheck = null;
+  const DEFAULT_DENSITY = {update: 'comfy', deferred: 'comfy', ok: 'compact', unknown: 'compact', all: 'compact'};
+
+  function matchesSearch(c) {
+    if (!searchText) return true;
+    return [c.name, c.image, c.host_name, c.compose_project]
+      .some(v => String(v || '').toLowerCase().includes(searchText));
+  }
+
+  function onSearch(value) {
+    searchText = value.trim().toLowerCase();
+    renderContainerList(allContainers, currentTab);
+    updateSelectionUI();
+  }
+
+  // Each list keeps its own row height, remembered in this browser.
+  function densityFor(tab) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('du_density') || '{}')[tab];
+      if (saved === 'comfy' || saved === 'compact') return saved;
+    } catch (e) {}
+    return DEFAULT_DENSITY[tab] || 'comfy';
+  }
+
+  function setDensity(value) {
+    try {
+      const all = JSON.parse(localStorage.getItem('du_density') || '{}');
+      all[currentTab] = value;
+      localStorage.setItem('du_density', JSON.stringify(all));
+    } catch (e) {}
+    applyChrome(currentTab);
+  }
+
+  function summaryCard(label, value, note, colour) {
+    return `<div class="summary-card"><span>${esc(label)}</span><b${colour ? ` style="color:${colour}"` : ''}>${esc(value)}</b><small>${esc(note)}</small></div>`;
+  }
+
+  function summaryHtml() {
+    const updates = allContainers.filter(c => c.status === 'update');
+    const noted = updates.filter(c => c.has_changelog).length;
+    const online = allHosts.filter(h => h.builtin === true || h.status === 'online').length;
+    const backups = allContainers.filter(c => c.has_rollback);
+    const expiry = backups.map(c => c.rollback_expires).filter(Boolean).sort()[0];
+    return summaryCard(t('summary.updates'), updates.length,
+                       noted ? t('summary.with_notes', {n: noted}) : '', updates.length ? 'var(--orange)' : '')
+      + summaryCard(t('summary.hosts'), t('summary.of', {n: online, total: allHosts.length}),
+                    online === allHosts.length ? t('summary.all_online') : t('summary.some_offline'),
+                    online === allHosts.length ? '' : 'var(--red)')
+      // Same number as the menu, which also counts backups waiting for review or recovery.
+      + summaryCard(t('summary.backups'), document.getElementById('tab-count-backups').textContent,
+                    expiry ? t('card.expires', {when: timeUntil(expiry)}) : '');
+  }
+
+  // One card per machine on the System tab. A click opens that machine's details.
+  function systemSummaryHtml() {
+    const machines = allSystem || [];
+    if (!machines.length) return '';
+    const pending = machines.filter(m => m.status === 'online' && m.info?.packages?.length).length;
+    const offline = machines.filter(m => m.status === 'offline').length;
+    const line = [t('sys.cards_count', {n: machines.length})];
+    if (pending) line.push(t('sys.cards_pending', {n: pending}));
+    if (offline) line.push(t('sys.cards_offline', {n: offline}));
+    // Shown on narrow screens only, where the cards can be folded away.
+    const toggle = `<button type="button" class="summary-toggle" aria-expanded="${!machineCardsFolded}" onclick="toggleMachineCards()">`
+      + `<span>${machineCardsFolded ? '▸' : '▾'}</span><span>${esc(line.join(' · '))}</span></button>`;
+    return toggle + machines.map(m => {
+      const info = m.info || {};
+      const pk = info.packages || [];
+      let value = '—', colour = '';
+      if (m.status === 'offline') { value = t('sys.sum_offline'); colour = 'var(--red)'; }
+      else if (m.status === 'rebooting') value = t('sys.sum_rebooting');
+      else if (m.status === 'online') {
+        value = pk.length === 0 ? t('sys.sum_ok') : pk.length === 1 ? t('sys.sum_update_one') : t('sys.sum_updates', {n: pk.length});
+        colour = pk.length ? 'var(--orange)' : 'var(--green)';
+      }
+      const notes = [];
+      if (m.status === 'online') {
+        const security = pk.filter(p => p.security).length;
+        if (security) notes.push(t('sys.card_security', {n: security}));
+        if (info.reboot_required) notes.push(t('sys.sum_reboot'));
+        if (info.firmware?.latest) notes.push(t('sys.card_firmware', {latest: info.firmware.latest}));
+      }
+      if (!notes.length && m.last_check) notes.push(t('card.checked', {when: timeAgo(m.last_check)}));
+      return `<button type="button" class="summary-card" onclick="sysShow(${sysArg(m.id)})"><span>${esc(m.name)}</span>`
+        + `<b${colour ? ` style="color:${colour}"` : ''}>${esc(value)}</b><small>${esc(notes.join(' · '))}</small></button>`;
+    }).join('');
+  }
+
+  let machineCardsFolded = false;
+  try { machineCardsFolded = localStorage.getItem('du.sys.cardsFolded') === '1'; } catch (e) {}
+  function toggleMachineCards() {
+    machineCardsFolded = !machineCardsFolded;
+    try { localStorage.setItem('du.sys.cardsFolded', machineCardsFolded ? '1' : '0'); } catch (e) {}
+    applyChrome(currentTab);
+    document.querySelector('.summary-toggle')?.focus();
+  }
+
+  function sysShow(id) {
+    if (sysCollapsed.has(id)) sysToggle(id);
+    [...document.querySelectorAll('.sys-machine')].find(el => el.dataset.machine === id)
+      ?.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+
+  // Everything around the content that depends on which page is showing.
+  function applyChrome(tab) {
+    const isContent = CONTAINER_TABS.includes(tab);
+    if (isContent) lastContainerTab = tab;
+    const title = document.getElementById('page-title');
+    title.dataset.i18n = isContent ? 'tab.containers' : `tab.${tab}`;
+    title.textContent = t(title.dataset.i18n);
+    document.getElementById('nav-containers').classList.toggle('active', isContent);
+    document.getElementById('chips').style.display = isContent ? '' : 'none';
+    document.getElementById('list-bar').style.display = isContent ? '' : 'none';
+    const summary = document.getElementById('summary');
+    const cards = !tabsReady || _settings.show_summary === false ? ''
+      : isContent ? summaryHtml() : tab === 'system' ? systemSummaryHtml() : '';
+    summary.classList.toggle('machines', tab === 'system');
+    summary.classList.toggle('folded', tab === 'system' && machineCardsFolded);
+    // Left alone when nothing changed, so a poll does not take the keyboard focus off a card.
+    if (summary._cards !== cards) { summary.innerHTML = cards; summary._cards = cards; }
+    const density = densityFor(tab);
+    document.getElementById('container-list').classList.toggle('compact', isContent && density === 'compact');
+    document.querySelectorAll('.density button').forEach(b => {
+      b.classList.toggle('on', b.dataset.d === density);
+      b.setAttribute('aria-pressed', String(b.dataset.d === density));
+    });
+    const updates = allContainers.filter(c => c.status === 'update').length;
+    const badge = document.getElementById('nav-count-containers');
+    badge.textContent = updates;
+    badge.classList.toggle('hot', updates > 0);
+    for (const id of ['tab-count-system', 'tab-count-images']) {
+      const b = document.getElementById(id);
+      b.classList.toggle('hot', Number(b.textContent) > 0);
+    }
+    const when = document.getElementById('last-check-label');
+    const checks = isContent || tab === 'system' || tab === 'images';
+    when.style.display = checks && tabsReady ? '' : 'none';
+    const last = tab === 'system'
+      ? (allSystem || []).map(m => m.last_check).filter(Boolean).sort().pop()
+      : lastDockerCheck;
+    when.textContent = last
+      ? t(tab === 'system' ? 'last_check_system' : 'last_check_containers', {when: timeAgo(last)})
+      : t('last_check_never');
+  }
+
   function renderAll(data) {
     updateTabCounts(allContainers, allHosts);
     if (!tabsReady) {
@@ -1833,7 +2086,8 @@
       renderContainerList(allContainers, currentTab);
     }
     renderHistory(data.history || []);
-    renderHeaderStats(allContainers, data.last_check);
+    lastDockerCheck = data.last_check;
+    applyChrome(currentTab);
     updateSelectionUI();
   }
 
@@ -1898,6 +2152,7 @@
     document.getElementById('settings-panel').style.display = isSettings ? '' : 'none';
     document.getElementById('history-title').style.display  = isContent ? '' : 'none';
     document.getElementById('history-list').style.display   = isContent ? '' : 'none';
+    if (typeof applyChrome === 'function') applyChrome(tab);
     if (isHosts) renderHostsPanel();
     else if (isSettings) renderSettingsPanel();
     else if (isBackups) renderBackupsPanel();
@@ -1908,7 +2163,12 @@
 
   function renderContainerList(containers, tab) {
     const list = document.getElementById('container-list');
-    const visible = tab === 'all' ? containers : containers.filter(c => c.status === tab);
+    const inTab = tab === 'all' ? containers : containers.filter(c => c.status === tab);
+    const visible = typeof matchesSearch === 'function' ? inTab.filter(matchesSearch) : inTab;
+    if (!visible.length && inTab.length) {
+      list.innerHTML = `<div class="empty"><strong>${t('list.no_match')}</strong></div>`;
+      return;
+    }
     if (!visible.length) {
       const msgs = {
         update:   { e:'✅', t: t('empty.update_title'),   s: t('empty.update_desc') },
@@ -2022,28 +2282,12 @@
       <div class="card-info">
         <div class="card-name">${esc(c.name)}</div>
         <div class="card-image" title="${esc(c.image)}">${esc(c.image)}</div>
-        <div class="card-meta">${checkedAt}${sizeChip ? `<span class="sep">·</span>${sizeChip}` : ''}${hostChip ? `<span class="sep">·</span>${hostChip}` : ''}${composeChip ? `<span class="sep">·</span>${composeChip}` : ''}${whatsNew ? `<span class="sep">·</span>${whatsNew}` : ''}</div>
+        <div class="card-meta"><span class="meta-when">${checkedAt}</span>${sizeChip ? `<span class="sep">·</span>${sizeChip}` : ''}${hostChip ? `<span class="sep">·</span>${hostChip}` : ''}${composeChip ? `<span class="sep">·</span>${composeChip}` : ''}${whatsNew ? `<span class="sep">·</span>${whatsNew}` : ''}</div>
         ${autoNote}
         ${isUpdating ? pullProgressHtml(selKey) : ''}
       </div>
       <div class="card-actions">${badge}${actions}${logsBtn}</div>
     </div>`;
-  }
-
-  function renderHeaderStats(containers, lastCheck) {
-    const updates  = containers.filter(c => c.status === 'update').length;
-    const deferred = containers.filter(c => c.status === 'deferred').length;
-    const ok = containers.filter(c => c.status === 'ok').length;
-    const unknown = containers.filter(c => c.status === 'unknown').length;
-    const parts = [];
-    if (updates  > 0) parts.push(`<span class="stat-chip"><span class="dot" style="background:var(--orange)"></span>${t('stat.updates', {n: updates})}</span>`);
-    if (deferred > 0) parts.push(`<span class="stat-chip"><span class="dot" style="background:var(--blue)"></span>${t('stat.deferred', {n: deferred})}</span>`);
-    if (ok > 0) parts.push(`<span class="stat-chip"><span class="dot" style="background:var(--green)"></span>${t('stat.ok', {n: ok})}</span>`);
-    if (unknown > 0) parts.push(`<span class="stat-chip"><span class="dot" style="background:var(--muted)"></span>${t('stat.unknown', {n: unknown})}</span>`);
-    document.getElementById('header-stats').innerHTML = parts.join('');
-    document.getElementById('last-check-label').textContent = lastCheck
-      ? t('last_check', {when: timeAgo(lastCheck)})
-      : t('last_check_never');
   }
 
   function renderHistory(history) {
@@ -2256,7 +2500,8 @@
 
   function toggleSelectAll(checked) {
     const visible = (currentTab === 'all' ? allContainers : allContainers.filter(c => c.status === currentTab))
-      .filter(c => c.status === 'update' && !c.updating && !c.auto_remove);
+      .filter(c => c.status === 'update' && !c.updating && !c.auto_remove)
+      .filter(c => typeof matchesSearch !== 'function' || matchesSearch(c));
     visible.forEach(c => {
       const selKey = `${c.host_id}:${c.name}`;
       checked ? selectedNames.add(selKey) : selectedNames.delete(selKey);
@@ -2268,7 +2513,8 @@
 
   function updateSelectionUI() {
     const visible = (currentTab === 'all' ? allContainers : allContainers.filter(c => c.status === currentTab))
-      .filter(c => c.status === 'update' && !c.updating && !c.auto_remove);
+      .filter(c => c.status === 'update' && !c.updating && !c.auto_remove)
+      .filter(c => typeof matchesSearch !== 'function' || matchesSearch(c));
     const toolbar = document.getElementById('select-toolbar');
     if (!visible.length || currentTab === 'hosts') { toolbar.classList.add('hidden'); return; }
     toolbar.classList.remove('hidden');
@@ -2307,12 +2553,13 @@
     const onSystem = currentTab === 'system';
     document.getElementById('checking-banner').classList.toggle('visible', checkRunning && !onSystem);
     document.getElementById('sys-checking-banner').classList.toggle('visible', sysCheckRunning && onSystem);
-    // The button belongs to the tab: System checks the machines, every other tab checks the containers.
-    // With the System option off it is the plain "Check Now" it always was.
+    // The button belongs to the page and says what it checks. Backups, Hosts and
+    // Settings have nothing to check, so it is not shown there.
     const btn = document.getElementById('check-btn');
     const sysMode = onSystem && allSystem !== null;
-    btn.textContent = allSystem === null ? t('btn.check_now') : t(sysMode ? 'btn.check_system_now' : 'btn.check_docker_now');
+    btn.textContent = t(sysMode ? 'btn.check_system_now' : 'btn.check_docker_now');
     btn.disabled = sysMode ? sysCheckRunning : checkRunning;
+    if (btn.style) btn.style.display = ['backups', 'hosts', 'settings'].includes(currentTab) ? 'none' : '';
   }
 
   async function triggerCheck() {
