@@ -6,6 +6,39 @@ A lightweight self-hosted web UI for managing Docker container updates — a man
 
 Instead of automatically pulling and restarting containers the moment a new image is published, docker-updater polls your registries on a schedule, shows you what's available, and lets you decide when (or whether) to update each container. Updates are performed with a built-in rollback safety net — the old container is kept and can be automatically restored if the new one fails to start. For additional peace of mind, you can optionally retain a backup of the previous container after a *successful* update too — so you can roll back even when a new version comes up cleanly but later turns out to have problems. You can also view release changelogs from GitHub before committing to an update.
 
+## Contents
+
+- [Authentication](#authentication)
+- [Language](#language)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [docker-compose.yml](#docker-composeyml)
+- [Configuration](#configuration)
+- [Themes](#themes)
+- [Docker Hub rate limits](#docker-hub-rate-limits)
+- [Check schedule](#check-schedule)
+- [Multi-host support](#multi-host-support)
+- [Push notifications](#push-notifications)
+- [GitHub notifications (optional)](#github-notifications-optional)
+- [How it works](#how-it-works)
+- [Unused images (opt-in)](#unused-images-opt-in)
+- [System updates (opt-in)](#system-updates-opt-in)
+  - [Setting up a Linux machine (apt)](#setting-up-a-linux-machine-apt)
+  - [Setting up a Synology NAS (read-only)](#setting-up-a-synology-nas-read-only)
+  - [Setting up a Windows PC (read-only)](#setting-up-a-windows-pc-read-only)
+  - [Setting up an OpenWrt router](#setting-up-an-openwrt-router)
+  - [Updating a router from the dashboard (optional)](#updating-a-router-from-the-dashboard-optional)
+  - [More than one router: choosing the order](#more-than-one-router-choosing-the-order)
+- [Image pull progress API](#image-pull-progress-api)
+- [Backup & rollback](#backup--rollback)
+- [Changelog viewer](#changelog-viewer)
+- [Building from source](#building-from-source)
+- [Replacing Watchtower](#replacing-watchtower)
+- [Caveats](#caveats)
+- [License](#license)
+- [Acknowledgments](#acknowledgments)
+
 ---
 
 ![Updates tab — pending updates with bulk select and recent-update history](screenshot-updates.jpeg)
@@ -690,6 +723,17 @@ What **Update all** does, on the router:
 5. Tests that what worked before still works: the route out, internet, DNS, ad blocking, mesh links, Wi-Fi networks and the main services. Failures show on the card and send a notification.
 
 The card says whether an update is routine or touches Wi-Fi or the internet connection. Only one router updates at a time, and **Update only after** makes one router wait until another has been updated and passed, so the less important one goes first.
+
+### More than one router: choosing the order
+
+With two or more routers, choose which one is updated first, so that a bad update shows up where it hurts least. On the card of the router that should **wait**, set **Update only after** to the router that goes first. In a mesh, or with a separate access point, that usually means the satellite or access point goes first and the main router waits: if something goes wrong on the first one, your internet connection is still up.
+
+- The waiting router's **Update all** stays greyed out while the first one has updates pending, cannot be reached, or did not pass its last update from the dashboard.
+- A failed update keeps blocking even if you then repair that router by hand. Set **Update only after** back to **—** to lift it.
+- You can chain three or more (the third waits for the second, which waits for the first). Circles are not allowed.
+- Only one router updates at a time, whether or not an order is set.
+- The order applies to updates only, not to **Reboot**. Restarting a main router cuts off the satellites behind it until it is back.
+- On a mesh satellite the after-update test includes its mesh link. The update runs on the router itself, so it finishes even if that link drops, but have a way to reach the satellite by cable in case it does not come back.
 
 ### What the OpenWrt key allows
 
