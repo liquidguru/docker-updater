@@ -2,6 +2,12 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.7.1] — 2026-12-25
+
+### Fixed
+- A failed router update stayed on the card, and kept a waiting router blocked, after the router had been repaired. It now clears when a later check finds nothing left to install and everything that worked before the update works again. **Copy `contrib/dock-owrt` to your routers again** to get this.
+- Retrying a failed update now still tests for everything that worked before the first attempt.
+
 ## [2.7.0] — 2026-12-25
 
 ### Added

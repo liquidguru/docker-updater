@@ -20,6 +20,7 @@ export LC_ALL
 
 RUN=/tmp/dock-owrt              # log and lock of the running update; a reboot clears it
 BACKUPS=/root/dock-owrt         # settings backups; they hold passwords, so root only
+UNFINISHED=$BACKUPS/unfinished  # what worked before an update that has not passed
 INITD=/etc/init.d
 ETC=/etc
 MIN_OVERLAY_KB=10240
@@ -68,6 +69,13 @@ status() {
     fi
     echo '##helper'
     echo 'version=1'
+    # An update that did not pass leaves a note of what worked before it. Once all of that works again
+    # (repaired by hand, or something that was only slow), the note goes and the app drops the failure.
+    healthy=1
+    if [ -f "$UNFINISHED" ]; then
+        if [ -z "$(missing "$(cat "$UNFINISHED")" "$(probe)")" ]; then rm -f "$UNFINISHED"; else healthy=0; fi
+    fi
+    echo "healthy=$healthy"
     if [ -f "$RUN/reboot" ]; then echo 'reboot=1'; else echo 'reboot=0'; fi
     echo '##end'
 }
@@ -139,8 +147,10 @@ worker() {
     ls -1 "$BACKUPS"/settings-*.tar.gz | sort -r | tail -n +4 | while read -r old; do rm -f "$old"; done
 
     say "Testing the router before the update"
-    before=$(probe 9>&-)
-    echo "  works now: $(echo $before)"
+    now=$(probe 9>&-)
+    echo "  works now: $(echo $now)"
+    # What an earlier, failed update found working must still be met: a retry cannot lower the bar.
+    before=$( { echo "$now"; cat "$UNFINISHED" 2>/dev/null; } | sort -u)
     # Upgrades can switch on services that are off on purpose (dnsmasq on an access point, say).
     off=""
     for s in "$INITD"/*; do
@@ -150,6 +160,7 @@ worker() {
     fw_was=$(nft list table inet fw4 2>/dev/null | head -n 1)
     find "$ETC" -name '*.apk-new' 2>/dev/null | sort >"$C/new-before"
 
+    printf '%s\n' "$before" >"$UNFINISHED"
     say "Installing"
     apk --cache-dir "$C" upgrade 2>&1 9>&-
     rc=$?
@@ -169,7 +180,7 @@ worker() {
     find "$ETC/config" -name '*.apk-new' 2>/dev/null | sort | while read -r new; do
         grep -qx "$new" "$C/new-before" || rm -f "$new"
     done
-    for w in $before; do
+    for w in $now; do
         case $w in
             service-*) s="$INITD/${w#service-}"
                        "$s" running >/dev/null 2>&1 9>&- || "$s" start >/dev/null 2>&1 9>&- ;;
@@ -195,6 +206,7 @@ worker() {
     [ -z "$lost" ] || fail "these worked before the update and do not now: $lost— your settings backup is $f"
     [ "$rc" = 0 ] || fail "not everything was installed. Your settings backup is $f"
     [ -f "$RUN/reboot" ] && echo "  A restart is recommended. Use Reboot when it suits you."
+    rm -f "$UNFINISHED"
     done_ok "updated, and everything that worked before still works"
 }
 

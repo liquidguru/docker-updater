@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.7.0"
+APP_VERSION          = "2.7.1"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -2745,6 +2745,7 @@ def _owrt_parse(text: str) -> dict:
             "release": rel.group(1) if rel else "",     # "SNAPSHOT" and anything odd stay empty: no firmware check
             "os": f"{os_name} · {model}" if model else os_name, "kernel": "",
             "reboot_required": updatable and helper.get("reboot") == "1",
+            "healthy": updatable and helper.get("healthy") == "1",
             "reboot_reasons": [], "services_need_restart": [], "unattended_upgrades": None,
             "packages": pk, "stale": False,
             # apk says its own upgrade comes first: the list may change once that has been installed
@@ -2861,6 +2862,10 @@ def check_system_target(target: dict, refresh: bool = True) -> dict:
             if fw:
                 st["info"]["firmware"] = fw
         st["status"] = "online"
+        # A router's failed update is over once nothing is left to install and its own tests pass again.
+        if (st["info"].get("healthy") and not st["info"].get("packages")
+                and (st.get("last_update") or {}).get("ok") is False):
+            del st["last_update"]
         st.pop("last_error", None)
         st.pop("rebooting_since", None)
     except subprocess.TimeoutExpired:
@@ -3156,6 +3161,11 @@ def _run_owrt_upgrade(target: dict, digest: str) -> None:
     finally:
         ok = result == "ok"
         try:
+            check_system_target(target, refresh=False)
+        except Exception as e:
+            log(f"✘ could not re-read the router: {e}")
+        try:
+            # Saved after that re-read, so only a later check can clear a failure.
             st = load_sys_state(tid)
             with _sys_lock:
                 tail = list(_sys_logs.get(tid, []))[-40:]
@@ -3164,9 +3174,8 @@ def _run_owrt_upgrade(target: dict, digest: str) -> None:
             if not ok:
                 why = next((ln for ln in reversed(tail) if ln.startswith("✘")), "")
                 send_notification(title=ui_t("notify.owrt_failed_title", host=target["name"]), body=why[:300])
-            check_system_target(target, refresh=False)
         except Exception as e:
-            log(f"✘ could not re-read the router: {e}")
+            log(f"✘ could not record how the update ended: {e}")
         with _sys_lock:
             _sys_running.discard(tid)
 

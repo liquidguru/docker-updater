@@ -82,7 +82,7 @@ class HelperCommandTests(unittest.TestCase):
         r = self.router()
         out = r.run("status")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("##helper\nversion=1\nreboot=0\n##end\n", out.stdout)
+        self.assertIn("##helper\nversion=1\nhealthy=1\nreboot=0\n##end\n", out.stdout)
         calls = (r.d / "calls.log").read_text(encoding="utf-8").splitlines()
         self.assertEqual([c.split()[-1] for c in calls], ["update", "--simulate"])
 
@@ -120,6 +120,7 @@ class HelperUpdateTests(SysBase):
         self.assertIn("##result=ok", out.stdout, out.stdout + out.stderr)
         self.assertTrue((r.d / "installed").exists())
         self.assertEqual(len(list((r.d / "backups").glob("settings-*.tar.gz"))), 1)
+        self.assertFalse((r.d / "backups" / "unfinished").exists())
 
     def test_a_different_list_installs_nothing(self):
         r = self.router()
@@ -140,6 +141,22 @@ class HelperUpdateTests(SysBase):
         self.assertIn("backup failed", out.stdout)
         self.assertFalse((r.d / "installed").exists())
 
+    def test_the_note_of_what_worked_stays_until_it_all_works_again(self):
+        r = self.router(dns_dies=True)
+        note = r.d / "backups" / "unfinished"
+        r.run(args=("_worker", self.digest()), env_extra=r.env)
+        self.assertIn("dns", note.read_text(encoding="utf-8").split())
+        self.assertIn("healthy=0", r.run("status", env_extra=r.env).stdout)
+        self.assertTrue(note.exists())
+        self.assertIn("healthy=1", r.run("status").stdout)             # DNS is back
+        self.assertFalse(note.exists())
+
+    def test_a_retry_still_wants_what_worked_before_the_first_attempt(self):
+        r = self.router(dns_dies=True)
+        r.run(args=("_worker", self.digest()), env_extra=r.env)
+        out = r.run(args=("_worker", self.digest()), env_extra=r.env)   # DNS is still down before this one
+        self.assertIn("do not now: dns", out.stdout)
+
     def test_something_that_stops_working_fails_the_update_and_names_the_backup(self):
         r = self.router(dns_dies=True)
         out = r.run(args=("_worker", self.digest()), env_extra=r.env)
@@ -148,10 +165,11 @@ class HelperUpdateTests(SysBase):
         self.assertIn("##result=fail", out.stdout)
 
 
-def updatable_reply(upgrades=(("luci-base", "1", "2"),), reboot=0):
+def updatable_reply(upgrades=(("luci-base", "1", "2"),), reboot=0, healthy=None):
     text = router_text(upgrades=list(upgrades)).replace(          # without the "apk first" warning
         "WARNING: This simulation might not reliable as a preupgrade is available.\n", "")
-    return text.replace("##end\n", f"##helper\nversion=1\nreboot={reboot}\n##end\n")
+    extra = "" if healthy is None else f"healthy={healthy}\n"
+    return text.replace("##end\n", f"##helper\nversion=1\nreboot={reboot}\n{extra}##end\n")
 
 
 class RouterUpdateTests(SysBase):
@@ -228,6 +246,19 @@ class RouterUpdateTests(SysBase):
         st["info"]["packages"], st["last_update"] = [], {"ok": False}
         self.mod.save_sys_state(spare["id"], st)
         self.assertEqual(self.view(main["id"])["blocked_by"], "spare")
+
+    def test_a_failure_clears_only_when_nothing_is_left_and_the_router_says_it_is_healthy(self):
+        t = self.router()
+        for upgrades, healthy, cleared in (((), None, False), ((), 0, False),
+                                           ((("luci-base", "1", "2"),), 1, False), ((), 1, True)):
+            st = self.mod.load_sys_state(t["id"])
+            st["last_update"] = {"ok": False, "log": []}
+            self.mod.save_sys_state(t["id"], st)
+            reply = updatable_reply(upgrades, healthy=healthy)
+            with mock.patch.object(self.mod, "_sys_run", return_value=(0, reply, "")):
+                self.mod.check_system_target(t)
+            with self.subTest(upgrades=upgrades, healthy=healthy):
+                self.assertEqual("last_update" not in self.mod.load_sys_state(t["id"]), cleared)
 
     def test_wifi_and_connection_packages_are_labelled(self):
         routine = self.router()

@@ -100,6 +100,8 @@ Use the exact filename `.env` (not `.env.txt`), avoid spaces around `=`, protect
 
 > **Changing the password does not log existing sessions out.** Sessions are signed with `FLASK_SECRET_KEY`, not derived from the password, so a session issued before a password change stays valid until it expires (up to 7 days). If you're changing the password because you think it leaked, rotate the signing key at the same time to invalidate every existing session — either set a new `FLASK_SECRET_KEY`, or delete `data/.secret_key` so a fresh one is generated — then recreate the container.
 
+[↑ Back to contents](#contents)
+
 ### Read-only API key
 
 Dashboards such as [Homepage](https://gethomepage.dev) or Homarr only need to *see* the counts, yet signing them in would mean handing them the admin password, which can also trigger updates and rollbacks. Set an optional `API_KEY` instead (at least 16 characters, for example `openssl rand -hex 24`):
@@ -115,6 +117,8 @@ curl -H "Authorization: Bearer $API_KEY" http://your-host:9292/api/status
 
 A community widget for Homepage ([gethomepage/homepage#7305](https://github.com/gethomepage/homepage/discussions/7305)) supports this key — the widget's `key:` setting is sent as the Bearer key. It is not part of Homepage itself yet; see the discussion for details.
 
+[↑ Back to contents](#contents)
+
 ## Language
 
 The WebUI supports **English**, **简体中文** and **Deutsch** (German translation by [@m0nn3](https://github.com/m0nn3)):
@@ -123,6 +127,8 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - **Settings → Appearance → Language** switches immediately between Auto, English, 中文, and Deutsch.
 - Manual choices persist in the browser and control push-notification wording; Auto synchronizes the effective browser language to the server.
 - Docker log streams, image names, and raw Docker errors remain unchanged.
+
+[↑ Back to contents](#contents)
 
 ## Features
 
@@ -160,6 +166,8 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - **Persistent state** — update history, deferred decisions, and last-check timestamps survive container restarts
 - **Themeable UI** — a menu (Containers, System, Backups, Images, Hosts, Settings; System and Images appear when switched on), container lists filtered by Updates / Deferred / Up to Date / Unchecked / All with search and comfortable or compact rows, summary cards you can hide, a phone layout, and six themes to pick from in Settings: Dark, Midnight, Nord, Dracula, Carbon, and Light. Applies instantly and persists across restarts and updates
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Requirements
@@ -167,6 +175,8 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - Docker with access to `/var/run/docker.sock`
 - Works on Synology DSM, Unraid, Proxmox, or any Linux host running Docker
 - Multi-arch image (`linux/amd64` + `linux/arm64`) — runs on x86 hosts and ARM boards like the Raspberry Pi
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -188,6 +198,8 @@ docker run -d \
 ```
 
 Then open `http://<your-host>:9292`. A green banner will appear showing your auto-generated ntfy topic — subscribe to it in the ntfy app to receive push notifications.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -222,6 +234,8 @@ Save as `docker-compose.yml`, create a `data/` directory and the optional `.env`
 
 > **Port note:** The container listens internally on port 9090. The host binding `9292:9090` avoids clashing with Prometheus, which commonly uses 9090. Change it to whatever suits your setup.
 
+[↑ Back to contents](#contents)
+
 
 ---
 
@@ -244,6 +258,8 @@ Save as `docker-compose.yml`, create a `data/` directory and the optional `.env`
 | `FLASK_SECRET_KEY` | *(generated)* | Optional session-signing key; persisted as `/app/data/.secret_key` when omitted. |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker socket path |
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Themes
@@ -253,6 +269,8 @@ Save as `docker-compose.yml`, create a `data/` directory and the optional `.env`
 Status colours keep their meaning in every theme — green always means good, red always means a problem — and are re-tuned per theme for contrast (Light uses darker greens and reds so they stay legible on a pale background).
 
 Adding your own is easy: each theme is a single `[data-theme="..."]` block of 14 CSS properties in `templates/index.html`; every translucent tint across the UI is derived from those via `color-mix()`. Add the block, then add the name to `THEMES` in `app.py`.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -287,6 +305,8 @@ Notes:
 - If the credentials are rejected, docker-updater logs it and falls back to anonymous checks rather than failing outright.
 - This covers the **update checks**. The actual `docker pull` is performed by the Docker daemon using its own credentials, so run `docker login` on the host as well if your pulls are also being limited.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Check schedule
@@ -311,11 +331,15 @@ Changes take effect immediately, and the next scheduled run is shown so you can 
 
 If a schedule is somehow unparsable it falls back to the 03:00 daily default rather than stopping the container from starting, and an invalid cron entered in Settings is rejected without disturbing the current schedule.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Multi-host support
 
 docker-updater can manage containers on multiple Docker hosts from a single dashboard. Click the **Hosts** tab to add remote hosts.
+
+[↑ Back to contents](#contents)
 
 ### Supported connection types
 
@@ -324,6 +348,8 @@ docker-updater can manage containers on multiple Docker hosts from a single dash
 | `ssh://user@host` | SSH — uses your system's SSH config/keys |
 | `ssh://user@host:port` | SSH on a non-standard port |
 | `tcp://host:2376` | TCP — enable Docker's remote API on the remote host |
+
+[↑ Back to contents](#contents)
 
 ### Adding a host
 
@@ -334,6 +360,8 @@ docker-updater can manage containers on multiple Docker hosts from a single dash
 4. Click **Add Host** — a check runs immediately
 
 All containers from all hosts then appear together in the Updates/Deferred/Up to Date/etc. tabs, each with a small host chip. The Hosts tab shows connection health and last-check time for each host.
+
+[↑ Back to contents](#contents)
 
 ### SSH host keys
 
@@ -364,11 +392,15 @@ The startup log states which is in effect:
 [ssh] Using the existing /root/.ssh/config as-is (not overwritten).
 ```
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Push notifications
 
 Push notifications are **only sent by the scheduled check** when updates are found. Startup scans and manual checks are always silent — so restarting the container never floods your phone.
+
+[↑ Back to contents](#contents)
 
 ### Auto-setup (default)
 
@@ -376,11 +408,15 @@ If you don't set `NOTIFY_URL`, docker-updater generates a unique private topic o
 
 > **Why unique topics?** ntfy.sh topics are public by default — anyone who knows a topic name can read its messages. docker-updater's auto-generated topics are random strings that aren't published anywhere, keeping your notifications private.
 
+[↑ Back to contents](#contents)
+
 ### Only notify about new updates
 
 By default every scheduled check lists **everything** still waiting, so an update you haven't applied yet is repeated every day. Turn on **Settings → Only notify about new updates** and each update is announced once: later checks stay silent until something new arrives, and a notification that does go out lists just the new ones, with a note of how many earlier ones are still pending.
 
 "New" means a different image from the one you were last told about, so a newer release on top of an update you've been ignoring alerts again. An update you apply and that later returns is announced again too. Deferred updates stay out of notifications as before, and appear once if their deferral expires. Updates are remembered per container and per host, in `data/state.json`; if a notification fails to send, it is retried at the next check. Switching the option on doesn't re-announce what is already known. It is **off** by default, so nothing changes unless you turn it on.
+
+[↑ Back to contents](#contents)
 
 ### Custom notifications
 
@@ -392,11 +428,15 @@ discord://webhookid/webhooktoken
 slack://tokenA/tokenB/tokenC
 ```
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## GitHub notifications (optional)
 
 docker-updater can receive GitHub webhook events and forward them as push notifications — new issues, PRs, stars, pushes, and releases across all your repos.
+
+[↑ Back to contents](#contents)
 
 ### Setup
 
@@ -426,6 +466,8 @@ docker-updater can receive GitHub webhook events and forward them as push notifi
      https://api.github.com/repos/YOUR_USERNAME/REPO_NAME/hooks
    ```
 
+[↑ Back to contents](#contents)
+
 ### Supported events
 
 | Event | Notification |
@@ -438,6 +480,8 @@ docker-updater can receive GitHub webhook events and forward them as push notifi
 | Push to main/master | 📦 Push to main — repo |
 | Release published | 🚀 New release — repo |
 | Issue comment | 💬 Comment — repo |
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -460,6 +504,8 @@ docker-updater can receive GitHub webhook events and forward them as push notifi
 
 Container state (update availability, defer decisions, history, backups) is persisted to `data/state.json`.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Unused images (opt-in)
@@ -479,6 +525,8 @@ What it looks at:
 - Every host you have added, not just the local one.
 
 Unused images with a newer version are added to the scheduled check's push notification, marked "(unused image)", and they follow **Only notify about new updates** like everything else. Each one costs a registry lookup, so a host with many images takes noticeably longer to check — 32 images took about 70 seconds in testing — and the lookups count towards [Docker Hub rate limits](#docker-hub-rate-limits).
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -502,6 +550,8 @@ What you get:
 - Each machine is a card you can fold away: click its name, or press Enter on it. A folded card keeps a one-line summary ("3 updates", "Up to date", "Offline", "Reboot required") and, on a Linux machine, its **Update all** button. Which cards are folded is remembered in your browser.
 - **Check System** gets a fresh answer from Linux and Windows machines (it runs `apt-get update` or the PC's scheduled task); a Synology re-reads the file its own task wrote; an OpenWrt router refreshes its package lists and reports what it would upgrade.
 - The System check is separate from the container check: it runs in its own thread, so a slow or unreachable machine never holds up your Docker updates or their notification. The System tab has its own **Check System** button and its own "Checking system updates…" banner; on every other tab the button and banner are for the containers (**Check Docker Now**). The scheduled and start-up checks do both.
+
+[↑ Back to contents](#contents)
 
 ### Setting up a Linux machine (apt)
 
@@ -538,12 +588,16 @@ restrict,command="sudo /usr/local/sbin/dock-sysupdate" ssh-ed25519 AAAA… docke
 
 5. Switch the option on in Settings, open the **System** tab and add the machine as `sysupdate@host.docker.internal` (or `sysupdate@<address>`). The first **Test** accepts the machine's SSH host key, as for Docker hosts.
 
+[↑ Back to contents](#contents)
+
 ### What the Linux key allows
 
 - Only five commands: `status`, `refresh` (an `apt-get update`), `changelog <package>`, `upgrade all|<packages>` and `reboot`. The script refuses everything else.
 - Package names are checked against a strict pattern and against the machine's current list of upgradable packages before apt sees them — no options, no shell, no unrelated packages. Updates never remove an installed package (`--no-remove`).
 - No shell, no port forwarding and no terminal: the `restrict` key option turns them off.
 - The login (`AUTH_USERNAME` / `AUTH_PASSWORD`) covers every System endpoint. The read-only API key covers none of them and does not see the list of machines in `/api/status` either; while the option is off every System endpoint answers 404. Without a login, anyone who can open the page can update and reboot the Linux machines you add, so turn the login on first — the tab shows a warning while there is none. If only you can reach the dashboard (for example it sits behind a login proxy such as Cloudflare Access, or on a network only you use), press **Hide** on the warning; that choice is remembered in your browser.
+
+[↑ Back to contents](#contents)
 ### Setting up a Synology NAS (read-only)
 
 A Synology NAS is **checked, never changed**. DSM has no apt, and installing DSM or packages from a script is not something this feature does: the tab lists a pending DSM update and the packages Package Center would offer to update, and you install them in DSM as usual (**Control Panel → Update & Restore**, **Package Center**).
@@ -586,11 +640,15 @@ What the card shows:
 - **Check System** re-reads the file; it does not make the NAS ask Synology again. That happens when the scheduled task runs. If the file is more than 12 hours old the card warns that the task has stopped.
 - One push notification per new set of updates, the same as for Linux machines.
 
+[↑ Back to contents](#contents)
+
 ### What the Synology key allows
 
 - It can only print one file. The key is locked to `cat` of that file, whatever docker-updater sends is ignored, and `restrict` turns off a shell, port forwarding and a terminal. `from=` limits it to your docker-updater host.
 - The script asks DSM exactly three read-only questions: is a new DSM available, which packages are installed, and the newest version on offer for each (from both catalogues). It never installs, starts, stops or changes anything, and the test suite checks that it cannot.
 - The script runs as root, so keep it root-owned and out of any folder the SSH user can write to.
+
+[↑ Back to contents](#contents)
 
 ### Setting up a Windows PC (read-only)
 
@@ -649,12 +707,16 @@ What the card shows:
 - Windows Settings → Windows Update has its own "last checked" time. It only moves when a scan is started from Settings, not when something searches through the Windows Update interface, as this script does, so it can read hours old right after a check. Judge freshness by the card's "Checked …" time instead.
 - Debloat tools have been known to uninstall the OpenSSH Server capability at boot. If a PC suddenly shows offline and `Get-Service sshd` says the service does not exist, look for such a boot task before blaming Windows Update.
 
+[↑ Back to contents](#contents)
+
 ### What the Windows key allows
 
 - Two words only: `status` (print the file) and `refresh` (start the one fixed scheduled task, wait for it, then print the file). Anything else is treated as `status`. Nothing the connection sends is ever run, passed to a command or used as a path.
 - The scheduled task only searches Windows Update. It never downloads, installs, hides or restarts anything, and a test checks that it cannot.
 - No shell, no port forwarding and no terminal (`restrict`), and `from=` limits the key to your docker-updater host.
 - Both scripts run with high rights (one as SYSTEM), so keep them in an administrator-only folder.
+
+[↑ Back to contents](#contents)
 
 
 ### Setting up an OpenWrt router
@@ -693,6 +755,8 @@ What the card shows:
 - One push notification per new set of upgrades, the same as for Linux machines.
 - Upgrading core packages one at a time can leave a router half-updated, and a router update can restart its network. That is why this is read-only unless you add the helper below, and why nothing is ever installed by itself.
 
+[↑ Back to contents](#contents)
+
 ### Updating a router from the dashboard (optional)
 
 A router that has the helper script `contrib/dock-owrt` gets an **Update all** button and a **Reboot** button. Routers without it stay read-only. Updates are never automatic, and firmware is never installed.
@@ -724,16 +788,20 @@ What **Update all** does, on the router:
 
 The card says whether an update is routine or touches Wi-Fi or the internet connection. Only one router updates at a time, and **Update only after** makes one router wait until another has been updated and passed, so the less important one goes first.
 
+[↑ Back to contents](#contents)
+
 ### More than one router: choosing the order
 
 With two or more routers, choose which one is updated first, so that a bad update shows up where it hurts least. On the card of the router that should **wait**, set **Update only after** to the router that goes first. In a mesh, or with a separate access point, that usually means the satellite or access point goes first and the main router waits: if something goes wrong on the first one, your internet connection is still up.
 
 - The waiting router's **Update all** stays greyed out while the first one has updates pending, cannot be reached, or did not pass its last update from the dashboard.
-- A failed update keeps blocking even if you then repair that router by hand. Set **Update only after** back to **—** to lift it.
+- After a failed update, repair the router and press **Check System**: once nothing is left to install and everything that worked before works again, the failure clears and the waiting router is freed. If you removed something on purpose, delete `/root/dock-owrt/unfinished` on the router, or set **Update only after** back to **—**.
 - You can chain three or more (the third waits for the second, which waits for the first). Circles are not allowed.
 - Only one router updates at a time, whether or not an order is set.
 - The order applies to updates only, not to **Reboot**. Restarting a main router cuts off the satellites behind it until it is back.
 - On a mesh satellite the after-update test includes its mesh link. The update runs on the router itself, so it finishes even if that link drops, but have a way to reach the satellite by cable in case it does not come back.
+
+[↑ Back to contents](#contents)
 
 ### What the OpenWrt key allows
 
@@ -742,6 +810,8 @@ With two or more routers, choose which one is updated first, so that a bad updat
 - Everything it prints is treated as untrusted: names and versions must be well-formed, URLs in error messages are cut down to the host, and only plain characters reach the page.
 - With the update helper instead, the same key can also install the pending updates and restart the router, and nothing else. Guard it accordingly.
 - It runs as root on the router, and a stolen key could ask for a check repeatedly (a few seconds and about 1.5 MB of memory each time). Limit SSH to your docker-updater host in the router's firewall if that matters to you.
+
+[↑ Back to contents](#contents)
 
 
 ---
@@ -775,15 +845,21 @@ With two or more routers, choose which one is updated first, so that a bad updat
 
 Pulls appear before the Docker request starts and disappear when the stream finishes, fails, or is cancelled, before container recreation. No active pulls returns `{"pulls": []}`. IDs are container names on the local host and `host_id:container` on remote hosts; separate updates of the same image remain separate entries. Tracking is in memory for this app process, is cleared on restart, and does not include pulls initiated by other tools or direct Docker commands. The dashboard's update cards use this same endpoint for their live download status. When several updates run at once, Docker downloads only a few layers at a time across all of them, so some can sit at 0% until a slot frees up — that is queueing, not a hang.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Backup & rollback
 
 docker-updater keeps a safety net around every update — at two levels.
 
+[↑ Back to contents](#contents)
+
 ### Automatic rollback on failure (always on)
 
 Before stopping a container, docker-updater prepares its replacement settings. If stopping, renaming, recreating or verifying the replacement fails, it tries to restore the original container and its restart policy. A previously verified backup stays available until the update succeeds. If Docker is unreachable or a name changes hands, check the update log for any manual recovery steps.
+
+[↑ Back to contents](#contents)
 
 ### Backup retention for clean-but-broken updates (opt-in)
 
@@ -794,6 +870,8 @@ For that extra peace of mind, enable **Keep backup after successful update** in 
 New backup records include the Docker container ID. Rollback, deletion and expiry require a matching stopped backup. Older Compose copies can be verified by their backup label and record. For older backups without an ID, open **Backups → Review backup**. Compare the displayed image and full ID with Docker before confirming. Confirmation links that specific container to the record and enables rollback and scheduled cleanup. An expired record gets a fresh retention window. An unverified `{name}_old` blocks a new update to that service.
 
 Backup containers have their restart policy set to `no` the moment they are created, so a host reboot never starts both the live container and its backup at the same time (which would cause port conflicts and duplicate processes). The original policy is saved and restored automatically when rolling back.
+
+[↑ Back to contents](#contents)
 
 ### ⚠️ Rollback restores the container, not its data
 
@@ -806,6 +884,8 @@ That matters for any app that migrates its data on first start. Homarr, Sonarr/R
 
 The **Rollback** dialog lists the writable mounts that won't be reverted, so you can see what's at stake before you confirm.
 
+[↑ Back to contents](#contents)
+
 ### Startup recovery
 
 Local updates and rollbacks save the original container ID, running state, restart policy and temporary name before stopping it. After an interruption, docker-updater can restore that same container if the service name is free or still belongs to it. A service that was stopped before the operation stays stopped during recovery.
@@ -813,6 +893,8 @@ Local updates and rollbacks save the original container ID, running state, resta
 If Docker created a replacement but lost the response, recovery can remove a never-started replacement with the matching operation label after verifying the original ID. For other conflicts, open **Backups → Review recovery**. Check the IDs in Docker before accepting a running replacement or retrying restoration of the original. Review any earlier backup listed under a temporary name separately in Docker. Backups for stopped services stay visible without starting the service. Check remote hosts manually after an interruption.
 
 Self-updates use a helper and a short-lived watcher. The watcher has networking disabled and uses the Docker socket and the helper’s data mount when available. It can restore the parked updater if the helper exits unexpectedly. If Docker itself goes down, check the containers manually. During a self-upgrade, an unverified stopped legacy backup can stay in place while the helper uses a separate backup name. Check the legacy container in Docker before removing it.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -823,6 +905,8 @@ A **What's new?** button appears on update and deferred cards and fetches the la
 1. **OCI source label** — images built with an `org.opencontainers.image.source` label pointing to a GitHub repo work automatically. This covers most well-maintained images: Home Assistant, Homarr, Vaultwarden, Calibre-Web, all LinuxServer images, etc.
 2. **GHCR images** — any image hosted on `ghcr.io` (e.g. `ghcr.io/owner/repo:tag`) is auto-detected with no configuration, since GHCR names map directly to GitHub repos.
 3. **Manual override** — for everything else, a *Set changelog source…* link appears instead. Clicking it opens a dialog pre-filled with a best-guess GitHub URL derived from the image name (`owner/image` → `github.com/owner/image`; official images like `redis` → `github.com/redis/redis`). Confirm or correct it and save — the *What's new?* button replaces the prompt immediately and the URL persists in `data/state.json`.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -844,6 +928,8 @@ python -m unittest discover -s tests -v
 node --check static/i18n.js
 ```
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Replacing Watchtower
@@ -854,6 +940,8 @@ If you have Watchtower running, stop it after confirming docker-updater is worki
 docker stop watchtower
 docker rm watchtower
 ```
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -871,12 +959,18 @@ docker rm watchtower
 - **host network mode**: Containers using `--network host` are recreated correctly; the network reconnect step is skipped for these.
 - **Backup retention & disk space**: with backup retention enabled, each backup keeps a stopped container and its previous image layers until the backup expires (or you delete it from the Backups tab). On hosts with limited disk, keep the retention window short or delete backups once you're confident in an update. Note that a backup is also kept **even with retention off** when a replacement's health couldn't be positively confirmed — deliberately, so there's still a way back — so the occasional `_old` container may appear that you didn't ask for. It shows in the Backups tab and expires on the normal schedule.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## License
 
 [MIT](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
 
+[↑ Back to contents](#contents)
+
 ## Acknowledgments
 
 Developed by [liquidguru](https://github.com/liquidguru) with assistance from AI coding tools (Claude by Anthropic, and Codex). All changes are reviewed and tested before release; AI-assisted commits are marked with a `Co-Authored-By` trailer.
+
+[↑ Back to contents](#contents)
