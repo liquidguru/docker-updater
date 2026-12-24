@@ -808,7 +808,7 @@
         ${p.held_back ? `<div class="card-meta sys-held-why">${t(SYS_HELD_WHY[p.held_reason] || 'sys.held_why')}</div>` : ''}
         ${(!p.held_back && sysTouchesDocker(m, [p.name])) ? `<div class="card-meta sys-docker-note">⚠️ ${sysDockerNote(m)}</div>` : ''}
       </div>
-      <div class="card-actions">${badges}${m.kind !== 'apt'
+      <div class="card-actions">${badges}${m.kind === 'openwrt' && m.info?.read_only === false ? '' : m.kind !== 'apt'
         ? `<span class="sys-sub">${t(SYS_UPDATE_IN[m.kind] || 'sys.update_in_dsm')}</span>`
         : `<button class="btn-ghost btn-sm" onclick="sysChangelog(${idArg},${nameArg})">${t('btn.sys_changes')}</button>
         <button class="btn-primary btn-sm" ${off} onclick="sysUpdate(${idArg},${nameArg})">${t('btn.update')}</button>`}
@@ -819,17 +819,19 @@
   function sysMachineHtml(m, logLines) {
     const id = esc(m.id), idArg = sysArg(m.id), info = m.info || {}, pk = info.packages || [];
     const dsm = m.kind === 'dsm';
-    const ro = m.kind !== 'apt';         // a Synology NAS, a Windows PC or an OpenWrt router: read-only, no apt, no reboot from here
-    const installable = ro ? 0 : pk.filter(p => !p.held_back).length;
+    // A router with the update helper: all its updates at once, and a reboot button. Nothing per package.
+    const router = m.kind === 'openwrt' && info.read_only === false;
+    const ro = m.kind !== 'apt' && !router;   // a Synology NAS, a Windows PC or a router without it: checked only
+    const installable = ro || info.preupgrade ? 0 : pk.filter(p => !p.held_back).length;
     const checked = m.last_check ? t('card.checked', {when: timeAgo(m.last_check)}) : t('card.not_checked');
-    const osLine = info.os ? (ro ? esc(info.os) : esc(t('sys.os_line', {os: info.os, kernel: info.kernel || '?'}))) : '';
-    const unattended = (info.os && !ro) ? (info.unattended_upgrades ? t('sys.unattended_on') : t('sys.unattended_off')) : '';
+    const osLine = info.os ? (ro || router ? esc(info.os) : esc(t('sys.os_line', {os: info.os, kernel: info.kernel || '?'}))) : '';
+    const unattended = (info.os && !ro && !router) ? (info.unattended_upgrades ? t('sys.unattended_on') : t('sys.unattended_off')) : '';
     // Before installing: will this need a reboot? A guess by package name (kernels and core libraries);
     // the machine's own answer is the banner below, which appears once something is installed.
     const rebootPkgs = pk.filter(p => p.reboot_hint && !p.held_back).map(p => p.name);
     // Held-back kernels still wear "May need reboot", so the line above them must not say nothing will.
     const heldRebootPkgs = pk.filter(p => p.reboot_hint && p.held_back).map(p => p.name);
-    const rebootLine = (!ro && m.status === 'online' && pk.length && !info.reboot_required)
+    const rebootLine = (!ro && !router && m.status === 'online' && pk.length && !info.reboot_required)
       ? (rebootPkgs.length
           ? `<div class="sys-sub" style="margin-bottom:8px;color:var(--orange)">⚠️ ${esc(t('sys.reboot_maybe', {pkgs: rebootPkgs.join(', ')}))}</div>`
           : heldRebootPkgs.length
@@ -849,8 +851,20 @@
         <button class="btn-secondary btn-sm" style="margin-left:auto" ${m.updating ? 'disabled' : ''}
           onclick="sysReboot(${idArg})">${t('btn.sys_reboot')}</button>`}</div>`);
     }
-    if (ro && m.status === 'online') {
-      banners.push(`<div class="sys-banner">${t(SYS_READONLY[m.kind] || 'sys.dsm_readonly')}</div>`);
+    if (router && m.status === 'online') {
+      if (m.last_update && m.last_update.ok === false && !m.updating) {
+        banners.push(`<details class="sys-banner bad" data-packages="${id}-failed"><summary>${esc(t('sys.owrt_last_failed'))}</summary>
+          <pre style="white-space:pre-wrap;margin:8px 0 0">${esc((m.last_update.log || []).join('\n'))}</pre></details>`);
+      }
+      if (pk.length) banners.push(`<div class="sys-banner${info.risk ? ' warn' : ''}">${esc(t(info.risk ? 'sys.owrt_risk_net' : 'sys.owrt_risk_routine'))}</div>`);
+      if (m.blocked_by) banners.push(`<div class="sys-banner warn">${esc(t('sys.owrt_blocked', {name: m.blocked_by}))}</div>`);
+      banners.push(`<div class="sys-banner">${esc(t('sys.owrt_updatable'))}${(m.after_options || []).length ? `
+        <label style="margin-left:auto">${esc(t('sys.owrt_after'))} <select onchange="sysSetAfter(${idArg}, this.value)">
+          <option value="">—</option>${m.after_options.map(o => `<option value="${esc(o.id)}"${o.id === m.after ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}
+        </select></label>` : ''}</div>`);
+    }
+    if ((ro || router) && m.status === 'online') {
+      if (ro) banners.push(`<div class="sys-banner">${t(SYS_READONLY[m.kind] || 'sys.dsm_readonly')}</div>`);
       if (info.firmware?.latest) {
         banners.push(`<div class="sys-banner warn">⬆️ ${esc(t(info.firmware.new_series ? 'sys.owrt_firmware_series' : 'sys.owrt_firmware', {latest: info.firmware.latest, current: info.firmware.current}))}</div>`);
       }
@@ -872,7 +886,7 @@
       ? pk.map(p => sysPkgRowHtml(m, p)).join('')
       : (m.status === 'online' ? `<div class="empty" style="padding:14px"><span class="emoji">✅</span><strong>${t('sys.none_pending')}</strong></div>` : '');
     const all = installable
-      ? `<button class="btn-primary btn-sm" ${m.updating ? 'disabled' : ''} onclick="sysUpdateAll(${idArg}, ${installable})">${t('btn.sys_update_all', {n: installable})}</button>` : '';
+      ? `<button class="btn-primary btn-sm" ${m.updating || m.blocked_by ? 'disabled' : ''} onclick="sysUpdateAll(${idArg}, ${installable})">${t('btn.sys_update_all', {n: installable})}</button>` : '';
     const busy = m.updating ? `<span class="badge-status badge-updating"><span class="spinner"></span> ${t('badge.updating')}</span>` : '';
     const log = (logLines && logLines.length)
       ? `<div class="sys-log-head"><span class="sys-sub">${t('sys.log_title')}</span>
@@ -988,9 +1002,16 @@
     if (currentTab === 'system') renderSystemPanel();
   }
 
-  async function sysStart(id, pkgs) {
+  async function sysSetAfter(id, after) {
+    const r = await fetch(`/api/sysupdate/${encodeURIComponent(id)}/after`, {method:'POST',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({after})});
+    if (!r.ok) await showAlert((await r.json().catch(() => ({}))).error || t('alert.sys_busy'));
+    await fetchStatus();
+  }
+
+  async function sysStart(id, pkgs, digest) {
     const r = await fetch(`/api/sysupdate/${encodeURIComponent(id)}/upgrade`, {method:'POST',
-      headers:{'Content-Type':'application/json'}, body: JSON.stringify({packages: pkgs})});
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({packages: pkgs, digest})});
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       await showAlert(d.error || t('alert.sys_busy'));
@@ -1010,6 +1031,13 @@
   async function sysUpdateAll(id, n) {
     const m = sysMachine(id); if (!m) return;
     const names = ((m.info && m.info.packages) || []).filter(p => !p.held_back).map(p => p.name);
+    if (m.kind === 'openwrt') {
+      const digest = m.info?.digest;        // what is on screen now; the server and the router both check it
+      const note = t(m.info?.risk ? 'sys.owrt_risk_net' : 'sys.owrt_risk_routine');
+      if (!(await showConfirm(t('confirm.owrt_update', {n, machine: m.name}) + '\n\n' + note))) return;
+      await sysStart(id, 'all', digest);
+      return;
+    }
     const warn = sysTouchesDocker(m, names) ? '\n\n' + sysDockerNote(m) : '';
     if (!(await showConfirm(t('confirm.sys_update_all', {n, machine: m.name}) + warn))) return;
     await sysStart(id, 'all');

@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.7.0] — 2026-12-25
+
+### Added
+- **Update an OpenWrt router from the System tab** (opt-in per router). Install the helper `contrib/dock-owrt` on a router and it gets **Update all** and **Reboot**: it backs up its settings first, refuses anything that would remove packages or change the kernel, and afterwards tests that internet, DNS, ad blocking, mesh and Wi-Fi still work. A router can be set to update only after another has passed. Routers without the helper stay read-only.
+
 ## [2.6.0] — 2026-12-23
 
 ### Changed

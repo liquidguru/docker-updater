@@ -87,6 +87,12 @@ out.foldedBusy = sysMachineHtml(machine({updating: true}, {packages: [pkg({})]})
 out.foldedNas = sysMachineHtml(machine({kind: 'dsm'}, {os: 'DSM 7', kernel: '', packages: [pkg({name: 'FFmpeg 4'})]}), null);
 sysCollapsed.delete('dock');
 out.unfolded = sysMachineHtml(machine({}, {packages: [pkg({security: true}), pkg({name: 'curl'})]}), ['log line']);
+const routerInfo = {os: 'OpenWrt 25.12.7', kernel: '', read_only: false, risk: false, digest: 'd'.repeat(64),
+  unattended_upgrades: null, packages: [pkg({name: 'luci-base'}), pkg({name: 'curl'})]};
+out.router = sysMachineHtml(machine({kind: 'openwrt', after: '', blocked_by: '', after_options: [{id: 'b', name: '<b>'}]}, routerInfo), null);
+out.routerWaiting = sysMachineHtml(machine({kind: 'openwrt', after: 'b', blocked_by: 'spare', after_options: []},
+  Object.assign({}, routerInfo, {risk: true, reboot_required: true, reboot_reasons: []})), null);
+out.routerFailed = sysMachineHtml(machine({kind: 'openwrt', last_update: {ok: false, log: ['<i>bad</i>']}}, routerInfo), null);
 out.toggled = [];
 sysToggle('dock'); out.toggled.push(sysCollapsed.has('dock'));
 sysToggle('dock'); out.toggled.push(sysCollapsed.has('dock'));
@@ -175,6 +181,25 @@ class SystemUpdatesUiTests(unittest.TestCase):
             Path(path).unlink(missing_ok=True)
         assert result.returncode == 0, result.stderr
         cls.out = json.loads(result.stdout)
+
+    def test_a_router_with_the_helper_gets_update_all_and_no_per_package_buttons(self):
+        html = self.out["router"]
+        self.assertIn("sysUpdateAll(", html)
+        self.assertNotIn("sysUpdate(", html)
+        self.assertNotIn("sysChangelog(", html)
+        self.assertNotIn("Read-only", html)
+        self.assertIn(CATALOG["en"]["sys.owrt_risk_routine"], html)
+        self.assertIn("&lt;b&gt;", html)
+
+    def test_a_waiting_router_cannot_be_updated_but_can_be_rebooted(self):
+        html = self.out["routerWaiting"]
+        self.assertRegex(html, r"disabled onclick=\"sysUpdateAll")
+        self.assertIn("Waiting for spare", html)
+        self.assertIn(CATALOG["en"]["sys.owrt_risk_net"], html)
+        self.assertIn("sysReboot(", html)
+
+    def test_a_failed_router_update_shows_what_happened_as_text(self):
+        self.assertIn("&lt;i&gt;bad&lt;/i&gt;", self.out["routerFailed"])
 
     def test_no_machines_says_how_to_add_one(self):
         self.assertIn("No machines added yet", self.out["empty"])
@@ -462,7 +487,7 @@ class SystemUpdatesUiTests(unittest.TestCase):
         html = self.out["form"]
         self.assertIn("Windows (read-only)", html)
         self.assertIn('<option value="windows">', html)
-        self.assertIn("OpenWrt router (read-only)", html)
+        self.assertIn(">OpenWrt router<", html)
         self.assertIn('<option value="openwrt">', html)
 
     def test_the_add_form_offers_both_kinds(self):

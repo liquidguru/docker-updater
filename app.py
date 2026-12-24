@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.6.0"
+APP_VERSION          = "2.7.0"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -2440,6 +2440,7 @@ CHECK_SYSTEM_UPDATES  = os.environ.get("CHECK_SYSTEM_UPDATES", "").strip().lower
     "1", "true", "yes", "on")
 SYS_CHECK_TIMEOUT     = 420      # apt-get update + a simulated upgrade
 SYS_UPGRADE_TIMEOUT   = 3600
+SYS_OWRT_POLL         = 10       # seconds between asks after a router connection drops
 SYS_LOG_LINES         = 2000
 # Both halves must START with a letter or digit: a leading "-" would be read by ssh as an option
 # (-oProxyCommand=...), which is code execution. The command line also puts "--" before it.
@@ -2634,7 +2635,11 @@ _OWRT_OP_RE = re.compile(r"^\s*\(\s*(\d{1,6})/(\d{1,6})\)\s+([A-Za-z]{3,20})\s+(
 _OWRT_UPDATE_OK_RE = re.compile(r"^OK: [\d,.]+ distinct packages?( available)?\s*$")
 _OWRT_SIM_OK_RE = re.compile(r"^OK: .+ in \d+ packages?\s*$")
 _OWRT_RC_RE = re.compile(r"^##(updaterc|simrc)=(\d{1,3})$")
-_OWRT_MARKERS = ("v1", "release", "model", "host", "update", "simulate", "end")
+_OWRT_MARKERS = ("v1", "release", "model", "host", "update", "simulate", "helper", "end")
+# Packages whose update can interrupt Wi-Fi or the internet connection, or needs a restart to take effect.
+_OWRT_RISKY_RE = re.compile(r"^(kmod-|kernel$|base-files$|busybox$|libc$|procd|netifd$|ubus|ubox$|fstools$|mac80211|"
+                            r"wireless-regdb$|hostapd|wpad|wpa-|libiwinfo|iwinfo|dnsmasq|odhcp|firewall|nftables|libnftnl|"
+                            r"dropbear|adguardhome|wireguard|ppp|libmbedtls|mbedtls)")
 _OWRT_ORDER = ["v1", "release", "model", "host", "update", "updaterc", "simulate", "simrc", "end"]
 _OWRT_ORDER_REFRESH_FAILED = ["v1", "release", "model", "host", "update", "updaterc", "simulate", "end"]
 OWRT_MAX_REPLY = 400_000          # bytes; the command itself prints far less
@@ -2678,6 +2683,11 @@ def _owrt_parse(text: str) -> dict:
             sections[current].append(line)
         elif line.strip():
             raise incomplete                                   # output outside any section
+    # A router with the update helper (contrib/dock-owrt) adds one section of its own, just before the end.
+    helper: dict[str, str] = {}
+    if len(events) > 1 and events[-2] == "helper":
+        del events[-2]
+        helper = dict(ln.split("=", 1) for ln in sections.pop("helper") if "=" in ln)
     if events != _OWRT_ORDER and events != _OWRT_ORDER_REFRESH_FAILED:
         raise incomplete
 
@@ -2727,9 +2737,14 @@ def _owrt_parse(text: str) -> dict:
     os_name = (_owrt_safe(m.group(1), 80) if m else "") or "OpenWrt"
     model = _owrt_safe(last("model"), 80)
     rel = re.search(r"^DISTRIB_RELEASE=['\"]?([0-9][0-9.]{0,20}(?:-rc\d{1,3})?)['\"]?\s*$", release, re.M)
-    return {"schema": 1, "kind": "openwrt", "read_only": True, "hostname": _owrt_safe(last("host"), 63),
+    updatable = helper.get("version") == "1"
+    plan = sorted(f"{p['name']}={p['to']}\n" for p in pk)          # the same lines the helper makes
+    return {"schema": 1, "kind": "openwrt", "read_only": not updatable, "hostname": _owrt_safe(last("host"), 63),
+            "risk": any(_OWRT_RISKY_RE.match(p["name"]) for p in pk),
+            "digest": hashlib.sha256("".join(plan).encode()).hexdigest() if updatable else "",
             "release": rel.group(1) if rel else "",     # "SNAPSHOT" and anything odd stay empty: no firmware check
-            "os": f"{os_name} · {model}" if model else os_name, "kernel": "", "reboot_required": False,
+            "os": f"{os_name} · {model}" if model else os_name, "kernel": "",
+            "reboot_required": updatable and helper.get("reboot") == "1",
             "reboot_reasons": [], "services_need_restart": [], "unattended_upgrades": None,
             "packages": pk, "stale": False,
             # apk says its own upgrade comes first: the list may change once that has been installed
@@ -2891,6 +2906,10 @@ def check_system_updates(notify: bool = False) -> None:
     while targets := [t for t in load_sys_targets() if t["id"] not in checked]:
         for target in targets:
             checked.add(target["id"])
+            with _sys_lock:
+                updating = target["id"] in _sys_running
+            if updating and target.get("kind") == "openwrt":
+                continue                        # it re-reads itself when its update ends
             try:
                 st = check_system_target(target)
                 info = st.get("info") or {}
@@ -2978,12 +2997,19 @@ def _sys_view() -> list:
     out = []
     with _sys_lock:
         running = set(_sys_running)
-    for t in load_sys_targets():
+    targets = load_sys_targets()
+    updatable = {t["id"]: t["name"] for t in targets if _owrt_updatable(t)}
+    for t in targets:
         st = load_sys_state(t["id"])
         out.append({"id": t["id"], "name": t["name"], "address": t["address"], "kind": t.get("kind", "apt"),
                     "status": st.get("status", "unknown"), "last_check": st.get("last_check"),
                     "last_error": st.get("last_error"), "info": st.get("info"),
                     "updating": t["id"] in running,
+                    **({"after": t.get("after") or "", "blocked_by": _owrt_blocker(t, targets),
+                        "last_update": st.get("last_update"),
+                        "after_options": [{"id": i, "name": n} for i, n in updatable.items()
+                                          if i != t["id"] and not _owrt_waits_on(i, t["id"], targets)]}
+                       if t["id"] in updatable else {}),
                     "runs_here": _runs_here(st.get("info")) if t.get("kind", "apt") == "apt" else False})
     return out
 
@@ -3043,6 +3069,131 @@ def _run_system_upgrade(target: dict, pkgs: list[str]) -> None:
             log(f"✘ could not re-read the machine: {e}")
         with _sys_lock:
             _sys_running.discard(tid)
+
+
+def _owrt_updatable(target: dict) -> bool:
+    """A router whose key runs the update helper. Without it a router is only ever checked."""
+    if target.get("kind") != "openwrt":
+        return False
+    info = load_sys_state(target["id"]).get("info") or {}
+    return info.get("read_only") is False
+
+
+def _owrt_waits_on(first: str, other: str, targets: list) -> bool:
+    """Does `first` wait for `other`, directly or through others? Used to refuse a circle."""
+    after = {t["id"]: t.get("after") for t in targets}
+    seen: set = set()
+    while first in after and first not in seen:
+        seen.add(first)
+        first = after[first] or ""
+        if first == other:
+            return True
+    return False
+
+
+def _owrt_blocker(target: dict, targets: list) -> str:
+    """"Update only after X": the name of X while it still has updates, is unreachable or its last update
+    failed, else an empty string."""
+    first = next((t for t in targets if t["id"] == target.get("after")), None)
+    if first is None:
+        return ""
+    st = load_sys_state(first["id"])
+    info = st.get("info") or {}
+    passed = (st.get("status") == "online" and not info.get("packages")
+              and (st.get("last_update") or {}).get("ok") is not False)
+    return "" if passed else first["name"]
+
+
+def _run_owrt_upgrade(target: dict, digest: str) -> None:
+    """Worker thread for a router. The update runs on the router in its own session and ends its log with
+    ##result=ok or ##result=fail, so a dropped connection only means asking for that log again."""
+    tid = target["id"]
+    result = ""
+
+    def log(line: str) -> None:
+        with _sys_lock:
+            lines = _sys_logs.setdefault(tid, [])
+            lines.append(line)
+            del lines[:-SYS_LOG_LINES]
+
+    deadline = time.time() + SYS_UPGRADE_TIMEOUT
+    try:
+        p = subprocess.Popen(_sys_ssh_cmd(target, ["upgrade", digest]), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace")
+        killer = threading.Timer(SYS_UPGRADE_TIMEOUT, p.kill)
+        killer.start()
+        try:
+            assert p.stdout is not None
+            for line in p.stdout:
+                line = line.rstrip()
+                if line.startswith("##result="):
+                    result = line.split("=", 1)[1]
+                else:
+                    log(line)
+            p.wait()
+        finally:
+            killer.cancel()
+        if not result:
+            log("… the connection to the router ended early; asking it how the update is going")
+        while not result and time.time() < deadline:
+            time.sleep(SYS_OWRT_POLL)
+            try:
+                rc, out, _ = _sys_run(target, ["log"], 60)
+            except subprocess.TimeoutExpired:
+                continue
+            if rc == 255:                                  # ssh itself could not connect
+                continue
+            lines = out.splitlines()
+            ended = next((ln for ln in lines if ln.startswith("##result=")), "")
+            if ended or "##running=0" in lines or "##running=1" not in lines:
+                result = ended.split("=", 1)[1] if ended else "fail"
+                with _sys_lock:
+                    _sys_logs[tid] = [ln for ln in lines if not ln.startswith("##")][-SYS_LOG_LINES:]
+        if not result:
+            log("✘ no answer from the router about how the update ended")
+    except Exception as e:
+        log(f"✘ {e}")
+    finally:
+        ok = result == "ok"
+        try:
+            st = load_sys_state(tid)
+            with _sys_lock:
+                tail = list(_sys_logs.get(tid, []))[-40:]
+            st["last_update"] = {"ok": ok, "at": datetime.datetime.utcnow().isoformat() + "Z", "log": tail}
+            save_sys_state(tid, st)
+            if not ok:
+                why = next((ln for ln in reversed(tail) if ln.startswith("✘")), "")
+                send_notification(title=ui_t("notify.owrt_failed_title", host=target["name"]), body=why[:300])
+            check_system_target(target, refresh=False)
+        except Exception as e:
+            log(f"✘ could not re-read the router: {e}")
+        with _sys_lock:
+            _sys_running.discard(tid)
+
+
+def _api_owrt_upgrade(target: dict, data: dict):
+    """"Update all" on a router: one router at a time, and only the list the page showed."""
+    info = load_sys_state(target["id"]).get("info") or {}
+    if info.get("read_only") is not False:
+        return jsonify({"error": "This router is read-only here - install its updates on the router itself."}), 400
+    if data.get("packages") != "all":
+        return jsonify({"error": "A router's updates are installed all together."}), 400
+    if info.get("preupgrade") or not info.get("packages"):
+        return jsonify({"error": "There is nothing that can be installed from here."}), 400
+    if data.get("digest") != info.get("digest"):
+        return jsonify({"error": "The list of updates has changed. Look at it again, then update."}), 409
+    targets = load_sys_targets()
+    blocker = _owrt_blocker(target, targets)
+    if blocker:
+        return jsonify({"error": f"Update {blocker} first: this router is set to wait for it."}), 409
+    with _sys_lock:
+        routers = {t["id"] for t in targets if t.get("kind") == "openwrt"}
+        if _sys_running & routers:
+            return jsonify({"error": "A router is already updating; wait for it to finish."}), 409
+        _sys_running.add(target["id"])
+        _sys_logs[target["id"]] = []
+    threading.Thread(target=_run_owrt_upgrade, args=(target, info["digest"]), daemon=True).start()
+    return jsonify({"ok": True})
 
 
 @app.before_request
@@ -3135,6 +3286,8 @@ def api_sysupdate_upgrade(target_id):
     if err:
         return err
     assert t is not None
+    if t.get("kind") == "openwrt":
+        return _api_owrt_upgrade(t, request.get_json() or {})
     if t.get("kind", "apt") != "apt":
         return jsonify({"error": "This machine is read-only here - install its updates on the machine itself "
                                  "(DSM, Windows Update, or the router's own software page)."}), 400
@@ -3150,6 +3303,26 @@ def api_sysupdate_upgrade(target_id):
         _sys_running.add(target_id)
         _sys_logs[target_id] = []
     threading.Thread(target=_run_system_upgrade, args=(t, wanted), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/sysupdate/<target_id>/after", methods=["POST"])
+def api_sysupdate_after(target_id):
+    """"Update this router only after that one" (the less important router first). Empty = no order."""
+    t, err = _sys_target_or_404(target_id)
+    if err:
+        return err
+    assert t is not None
+    after = str((request.get_json() or {}).get("after") or "")
+    targets = load_sys_targets()
+    if after and (t.get("kind") != "openwrt" or after == target_id
+                  or not any(x["id"] == after and x.get("kind") == "openwrt" for x in targets)
+                  or _owrt_waits_on(after, target_id, targets)):
+        return jsonify({"error": "Choose another router that is not itself waiting for this one."}), 400
+    for x in targets:
+        if x["id"] == target_id:
+            x["after"] = after
+    save_sys_targets(targets)
     return jsonify({"ok": True})
 
 
@@ -3183,7 +3356,7 @@ def api_sysupdate_reboot(target_id):
     if err:
         return err
     assert t is not None
-    if t.get("kind", "apt") != "apt":
+    if t.get("kind", "apt") != "apt" and not _owrt_updatable(t):
         return jsonify({"error": "This machine is read-only here - install its updates on the machine itself "
                                  "(DSM, Windows Update, or the router's own software page)."}), 400
     if (request.get_json() or {}).get("confirm") is not True:

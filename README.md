@@ -106,7 +106,7 @@ The WebUI supports **English**, **简体中文** and **Deutsch** (German transla
 - **Smart history icons** — recent updates show ✅ (succeeded or running & up-to-date), ⚠️ (errored but container still running), or ❌ (errored and stopped), with a `● running / ● stopped` dot for every row; hover the icon to see the error message without opening the log
 - **Push notifications** — auto-generates a private ntfy topic on first run; or bring your own Apprise URL (ntfy, Pushover, Discord, Slack, etc.)
 - **Unused images (opt-in)** — an extra setting, off by default and invisible until switched on, that also checks tagged images no running container uses and tells you when the registry has a newer version. Informational only: it never pulls anything, because an old image may belong to a database whose data a newer version can't read
-- **System updates (opt-in)** — an extra setting, off by default and invisible until switched on, that adds a System tab listing the package updates waiting on the machines you add (Debian/Ubuntu, over a locked-down SSH key): each package with a Security badge and a reboot hint, its changelog on demand, Update / Update all with live output, a reboot button that asks first, and one notification per new set of updates. A Synology NAS, a Windows PC or an OpenWrt router can be added too, read-only: they list the updates waiting, and you install them in DSM, Windows Update or on the router
+- **System updates (opt-in)** — an extra setting, off by default and invisible until switched on, that adds a System tab listing the package updates waiting on the machines you add (Debian/Ubuntu, over a locked-down SSH key): each package with a Security badge and a reboot hint, its changelog on demand, Update / Update all with live output, a reboot button that asks first, and one notification per new set of updates. A Synology NAS, a Windows PC or an OpenWrt router can be added too, read-only: they list the updates waiting, and you install them in DSM, Windows Update or on the router (an OpenWrt router can optionally be updated from the tab)
 - **GitHub notifications** — optional webhook endpoint receives issue, PR, star, push, and release events from any of your repos and forwards them as push notifications
 - **Scheduled checks** — configurable from the **Settings** tab with presets (every 6/12 hours, daily, weekly, monthly) or a custom cron expression; changes apply immediately with no restart, and the next run time is shown. The schedule persists on the data volume, so it survives restarts, recreation, and image updates. Notifications only fire on the scheduled run, not on startup or manual checks
 - **Image size on the card** — each container card shows its image's on-disk size; when an update is available, a **↓** chip shows how much a pull will actually download — only the layers your host doesn't already have — and a **▤ new/total** chip shows the layer count, with the full breakdown on hover
@@ -624,11 +624,13 @@ What the card shows:
 - Both scripts run with high rights (one as SYSTEM), so keep them in an administrator-only folder.
 
 
-### Setting up an OpenWrt router (read-only)
+### Setting up an OpenWrt router
 
-An OpenWrt router is **checked, never changed**, like a Synology: the tab lists the packages `apk upgrade` would change and you install them on the router, in LuCI (**System → Software**) or with `apk upgrade` over SSH. There is no Update or Reboot button, and the server refuses those requests too. Firmware is announced too, never installed: the router reports which OpenWrt release it runs, and docker-updater compares that with OpenWrt's public list of releases (`downloads.openwrt.org/.versions.json`, one small request at most every 6 hours, nothing about your router is sent). A newer release in the same series, or a newer stable series, shows as a notice on the card and in the notification; you upgrade from the router's own page or the OpenWrt firmware selector. Snapshot builds are not compared. It needs OpenWrt 25.12 or later, which uses apk, and was tested on 25.12.6.
+By default an OpenWrt router is **checked, never changed**, like a Synology (to allow updates from the dashboard, see [Updating a router from the dashboard](#updating-a-router-from-the-dashboard-optional)): the tab lists the packages `apk upgrade` would change and you install them on the router, in LuCI (**System → Software**) or with `apk upgrade` over SSH. There is no Update or Reboot button, and the server refuses those requests too. Firmware is announced too, never installed: the router reports which OpenWrt release it runs, and docker-updater compares that with OpenWrt's public list of releases (`downloads.openwrt.org/.versions.json`, one small request at most every 6 hours, nothing about your router is sent). A newer release in the same series, or a newer stable series, shows as a notice on the card and in the notification; you upgrade from the router's own page or the OpenWrt firmware selector. Snapshot builds are not compared. It needs OpenWrt 25.12 or later, which uses apk, and was tested on 25.12.6.
 
-**Nothing is installed on the router.** The only change is one line in its SSH key file. That line holds a key that can run exactly one fixed command, kept in this repository as `contrib/dock-owrtstatus.command`. Each time docker-updater asks, that command refreshes the package lists into a private cache in `/tmp` (the router's own package lists and installed packages are not touched, and the cache is removed afterwards), asks apk what an upgrade *would* do (`apk upgrade --simulate`), and prints the answer. A check takes a few seconds and needs the router to reach its package servers. Because the line lives in `/etc/dropbear/authorized_keys`, which a firmware upgrade keeps, there is nothing to put back afterwards.
+**For checking, nothing is installed on the router.** The only change is one line in its SSH key file. That line holds a key that can run exactly one fixed command, kept in this repository as `contrib/dock-owrtstatus.command`. Each time docker-updater asks, that command refreshes the package lists into a private cache in `/tmp` (the router's own package lists and installed packages are not touched, and the cache is removed afterwards), asks apk what an upgrade *would* do (`apk upgrade --simulate`), and prints the answer. A check takes a few seconds and needs the router to reach its package servers. Because the line lives in `/etc/dropbear/authorized_keys`, which a firmware upgrade keeps, there is nothing to put back afterwards.
+
+**The router must have a root password.** Without one, OpenWrt lets anyone who can reach it over SSH log in without any key, so the lock below protects nothing.
 
 1. Add the locked key to the router. Run this on a machine that already has ssh access to the router and has the docker-updater key's public half (the same key as for your Linux machines, `ssh/sysupdate_ed25519`). It builds the line from the command file, so nothing needs editing by hand, and appends it:
 
@@ -644,7 +646,7 @@ ssh -i ssh/sysupdate_ed25519 root@<router> id
 
 That should print sections starting `##v1` and `##release`, not a user ID. Any other command, an `scp` or a shell request gets the same output, never a prompt.
 
-3. In the **System** tab choose **OpenWrt router (read-only)** in the add form and add the router as `root@<router address>` with SSH port 22. The key is mounted into the container exactly as in the Linux steps.
+3. In the **System** tab choose **OpenWrt router** in the add form and add the router as `root@<router address>` with SSH port 22. The key is mounted into the container exactly as in the Linux steps.
 
 4. Optional: allow SSH to the router only from your docker-updater host in the router's firewall. Dropbear ignores the `from=` option other SSH servers have, so the key line cannot limit the source address itself.
 
@@ -656,13 +658,45 @@ What the card shows:
 - A notice when apk itself has an update waiting: it is installed first, so the list may change afterwards.
 - **Check System** makes the router refresh its package lists, so the answer is fresh. A router that cannot reach its package servers, or whose answer cannot be read completely, shows as offline with the reason. docker-updater never reports "up to date" unless both apk steps succeeded and every step of the simulation was understood.
 - One push notification per new set of upgrades, the same as for Linux machines.
-- Upgrading core packages one at a time can leave a router half-updated, and a router update can restart its network. That is why this is read-only: you choose when.
+- Upgrading core packages one at a time can leave a router half-updated, and a router update can restart its network. That is why this is read-only unless you add the helper below, and why nothing is ever installed by itself.
+
+### Updating a router from the dashboard (optional)
+
+A router that has the helper script `contrib/dock-owrt` gets an **Update all** button and a **Reboot** button. Routers without it stay read-only. Updates are never automatic, and firmware is never installed.
+
+1. Copy the helper to the router. `/etc/dropbear` survives a firmware upgrade:
+
+```
+ssh root@<router> 'cat > /etc/dropbear/dock-owrt' < contrib/dock-owrt
+```
+
+2. Point the docker-updater key at it. This replaces that key's line and leaves your other keys alone:
+
+```
+k=$(cut -d' ' -f2 ssh/sysupdate_ed25519.pub)
+printf 'restrict,command="/bin/sh /etc/dropbear/dock-owrt" %s\n' "$(cat ssh/sysupdate_ed25519.pub)" | ssh root@<router> "cd /etc/dropbear && { grep -vF '$k' authorized_keys; cat; } > keys.new && cat keys.new > authorized_keys && rm keys.new"
+```
+
+3. Check the lock. From the docker-updater host, `ssh -i ssh/sysupdate_ed25519 root@<router> id` must print `refused: unknown command`.
+
+4. Press **Check System**. The card now offers **Update all**.
+
+What **Update all** does, on the router:
+
+1. Refreshes the package lists and works out the upgrade again. It stops if the list differs from the one you were shown, if anything would be removed, downgraded or replaced, if the kernel would change, if apk has to upgrade itself first, or if a package server does not answer.
+2. Checks free storage and memory, then backs up the router's settings to `/root/dock-owrt/` (the newest three are kept). No backup, no install. The backup holds your passwords and keys, so it stays on the router, readable by root only. It restores settings (**System → Backup / Flash Firmware**), not old package versions.
+3. Installs. The update runs on the router in its own session, so a dropped connection or a restarting network does not stop it.
+4. Switches services that were off back off (an upgrade can turn on the DHCP server of an access point), and removes new `.apk-new` default files without applying them.
+5. Tests that what worked before still works: the route out, internet, DNS, ad blocking, mesh links, Wi-Fi networks and the main services. Failures show on the card and send a notification.
+
+The card says whether an update is routine or touches Wi-Fi or the internet connection. Only one router updates at a time, and **Update only after** makes one router wait until another has been updated and passed, so the less important one goes first.
 
 ### What the OpenWrt key allows
 
-- It can only run that one command, whatever the client sends: the command never reads what the client asked for. `restrict` turns off a terminal, port forwarding, agent forwarding and X11 forwarding; this was tested against Dropbear, and the steps above check it on your own router.
+- With the status command, it can only run that one command, whatever the client sends: the command never reads what the client asked for. `restrict` turns off a terminal, port forwarding, agent forwarding and X11 forwarding; this was tested against Dropbear, and the steps above check it on your own router.
 - The command calls apk twice: once to refresh a private package-list cache in `/tmp`, and once with `--simulate`. A test checks that it can call nothing else. It also pins `PATH`, uses a private `umask`, and removes its cache even if the connection drops.
 - Everything it prints is treated as untrusted: names and versions must be well-formed, URLs in error messages are cut down to the host, and only plain characters reach the page.
+- With the update helper instead, the same key can also install the pending updates and restart the router, and nothing else. Guard it accordingly.
 - It runs as root on the router, and a stolen key could ask for a check repeatedly (a few seconds and about 1.5 MB of memory each time). Limit SSH to your docker-updater host in the router's firewall if that matters to you.
 
 

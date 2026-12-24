@@ -1,0 +1,260 @@
+#!/bin/sh
+# dock-owrt: what docker-updater may do on this OpenWrt router (25.12 or later, apk).
+#
+# Optional. A router whose SSH key runs contrib/dock-owrtstatus.command is only ever checked. To also
+# allow "Update all" and "Reboot" from the dashboard, install this file as /etc/dropbear/dock-owrt (that
+# folder survives a firmware upgrade) and point the key at it:
+#
+#   restrict,command="/bin/sh /etc/dropbear/dock-owrt" ssh-ed25519 AAAA...
+#
+# The key can then ask for exactly these, whatever else the client sends:
+#   status              what apk would upgrade (changes nothing)
+#   upgrade <digest>    install exactly that list: checks, settings backup, install, tests
+#   log                 the output of the last update
+#   reboot              restart the router
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+
+RUN=/tmp/dock-owrt              # log and lock of the running update; a reboot clears it
+BACKUPS=/root/dock-owrt         # settings backups; they hold passwords, so root only
+INITD=/etc/init.d
+ETC=/etc
+MIN_OVERLAY_KB=10240
+MIN_TMP_KB=20480
+TEST_TRIES=32                   # x TEST_WAIT seconds: DNS filters take minutes to come back
+TEST_WAIT=15
+FOLLOW_WAIT=2
+WATCHED="dnsmasq odhcpd adguardhome dropbear uhttpd"
+
+running() { [ -f "$RUN/lock" ] && ! flock -n "$RUN/lock" true; }
+
+# One "name=new version" line per step of `apk upgrade --simulate`.
+plan() {
+    awk '/^ *\( *[0-9]+\/ *[0-9]+\)/ {
+        sub(/^ *\( *[0-9]+\/ *[0-9]+\) */, "")
+        verb = $1; name = $2; v = $3
+        if ($4 == "->") v = $5
+        gsub(/[()]/, "", v)
+        print name "=" v
+    }' "$1" | sort
+}
+
+status() {
+    C=$(mktemp -d /tmp/dock-owrt.XXXXXX) || exit 1
+    trap 'rm -rf "$C"' EXIT
+    trap 'exit 1' HUP INT TERM PIPE
+    echo '##v1'
+    echo '##release'
+    cat "$ETC/openwrt_release" 2>/dev/null
+    echo '##model'
+    cat /tmp/sysinfo/model 2>/dev/null
+    echo
+    echo '##host'
+    cat /proc/sys/kernel/hostname 2>/dev/null
+    echo '##update'
+    apk --cache-dir "$C" update >"$C/u" 2>&1
+    R=$?
+    tail -n 3 "$C/u"
+    printf '##updaterc=%s\n' "$R"
+    echo '##simulate'
+    if [ "$R" = 0 ]; then
+        apk --cache-dir "$C" upgrade --simulate >"$C/s" 2>&1
+        R=$?
+        head -n 2000 "$C/s"
+        printf '##simrc=%s\n' "$R"
+    fi
+    echo '##helper'
+    echo 'version=1'
+    if [ -f "$RUN/reboot" ]; then echo 'reboot=1'; else echo 'reboot=0'; fi
+    echo '##end'
+}
+
+# What works right now, one word each. After an update, everything that worked before must still work.
+probe() {
+    ip route show default 2>/dev/null | grep -q . && echo route
+    { ping -c1 -W3 1.1.1.1 || ping -c1 -W3 9.9.9.9; } >/dev/null 2>&1 && echo internet
+    nslookup openwrt.org >/dev/null 2>&1 && echo dns
+    nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo dns-served-here
+    # Asked here and through this router's own DNS server: an access point has only the second.
+    { nslookup doubleclick.net 127.0.0.1; nslookup doubleclick.net; } 2>/dev/null \
+        | grep -Eq '^Address[^:]*: *0\.0\.0\.0$' && echo ad-blocking
+    for i in $(iw dev 2>/dev/null | awk '$1 == "Interface" { i = $2 } $1 == "type" && $2 == "mesh" { print i }'); do
+        iw dev "$i" station dump 2>/dev/null | grep -q 'plink:.*ESTAB' && echo "mesh-link-$i"
+    done
+    n=0
+    for i in $(iw dev 2>/dev/null | awk '$1 == "type" && $2 == "AP" { print "x" }'); do
+        n=$((n + 1))
+        echo "wifi-network-$n"
+    done
+    for s in $WATCHED; do
+        [ -x "$INITD/$s" ] && "$INITD/$s" running >/dev/null 2>&1 && echo "service-$s"
+    done
+    return 0
+}
+
+missing() {     # words of $1 that are not in $2
+    for w in $1; do
+        printf '%s\n' "$2" | grep -qx "$w" || printf '%s ' "$w"
+    done
+}
+
+say()  { echo "▶ $*"; }
+fail() { echo "✘ $*"; echo '##result=fail'; exit 1; }
+done_ok() { echo "✔ $*"; echo '##result=ok'; exit 0; }
+
+worker() {
+    trap '' HUP PIPE
+    C=$(mktemp -d /tmp/dock-owrt.XXXXXX) || fail "cannot create a temporary folder"
+    trap 'rm -rf "$C"' EXIT
+
+    say "Checking what would be installed"
+    apk --cache-dir "$C" update >"$C/u" 2>&1 9>&- || { tail -n 3 "$C/u"; fail "the package lists could not be refreshed"; }
+    grep -Eq '^OK: [0-9,.]+ distinct packages?' "$C/u" || { tail -n 3 "$C/u"; fail "a package server did not answer"; }
+    apk --cache-dir "$C" upgrade --simulate >"$C/s" 2>&1 9>&- || { tail -n 5 "$C/s"; fail "apk cannot work out the upgrade"; }
+    grep -qi preupgrade "$C/s" && fail "apk wants to upgrade itself first. Do this one on the router."
+    if grep -E '^ *\( *[0-9]+/ *[0-9]+\)' "$C/s" | grep -Evq '\) +(Upgrading|Installing) '; then
+        fail "this would remove, downgrade or replace packages. Do this one on the router."
+    fi
+    plan "$C/s" >"$C/plan"
+    [ -s "$C/plan" ] || done_ok "nothing to install"
+    grep -q '^kernel=' "$C/plan" && fail "this would change the kernel, which needs a firmware upgrade"
+    got=$(sha256sum "$C/plan" | cut -d' ' -f1)
+    [ "$got" = "$1" ] || fail "the list of updates has changed since you looked. Check again, then update."
+
+    say "Checking free space"
+    [ "$(df -k /overlay 2>/dev/null | awk 'NR == 2 { print $4 }')" -ge "$MIN_OVERLAY_KB" ] 2>/dev/null \
+        || fail "not enough free storage on the router"
+    [ "$(df -k /tmp 2>/dev/null | awk 'NR == 2 { print $4 }')" -ge "$MIN_TMP_KB" ] 2>/dev/null \
+        || fail "not enough free memory (/tmp) on the router"
+
+    say "Backing up the router's settings"
+    mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS" || fail "cannot create $BACKUPS"
+    f="$BACKUPS/settings-$(date +%Y%m%d-%H%M%S).tar.gz"
+    sysupgrade -b "$f" >/dev/null 2>&1 9>&- && tar -tzf "$f" 2>/dev/null | grep -q '^etc/config/' \
+        || { rm -f "$f"; fail "the settings backup failed, so nothing was installed"; }
+    echo "  $f"
+    ls -1 "$BACKUPS"/settings-*.tar.gz | sort -r | tail -n +4 | while read -r old; do rm -f "$old"; done
+
+    say "Testing the router before the update"
+    before=$(probe 9>&-)
+    echo "  works now: $(echo $before)"
+    # Upgrades can switch on services that are off on purpose (dnsmasq on an access point, say).
+    off=""
+    for s in "$INITD"/*; do
+        [ -x "$s" ] || continue
+        "$s" enabled >/dev/null 2>&1 9>&- || { "$s" running >/dev/null 2>&1 9>&- || off="$off $s"; }
+    done
+    fw_was=$(nft list table inet fw4 2>/dev/null | head -n 1)
+    find "$ETC" -name '*.apk-new' 2>/dev/null | sort >"$C/new-before"
+
+    say "Installing"
+    apk --cache-dir "$C" upgrade 2>&1 9>&-
+    rc=$?
+
+    for s in $off; do
+        [ -x "$s" ] || continue
+        if "$s" enabled >/dev/null 2>&1 9>&- || "$s" running >/dev/null 2>&1 9>&-; then
+            say "Switching ${s##*/} off again (it was off before)"
+            "$s" stop >/dev/null 2>&1 9>&-
+            "$s" disable >/dev/null 2>&1 9>&-
+        fi
+    done
+    if [ -z "$fw_was" ] && nft list table inet fw4 >/dev/null 2>&1; then
+        "$INITD/firewall" stop >/dev/null 2>&1 9>&-
+    fi
+    # New default files that came with the packages: removed, never applied over your settings.
+    find "$ETC/config" -name '*.apk-new' 2>/dev/null | sort | while read -r new; do
+        grep -qx "$new" "$C/new-before" || rm -f "$new"
+    done
+    for w in $before; do
+        case $w in
+            service-*) s="$INITD/${w#service-}"
+                       "$s" running >/dev/null 2>&1 9>&- || "$s" start >/dev/null 2>&1 9>&- ;;
+        esac
+    done
+    if grep -Eq '^(kmod-|base-files=|busybox=|libc=|procd|netifd=|ubus|ubox=|fstools=|mac80211|wireless-regdb=|hostapd|wpad)' "$C/plan"; then
+        : >"$RUN/reboot"
+    fi
+
+    say "Testing the router after the update (this can take a few minutes)"
+    try=1
+    while :; do
+        lost=$(missing "$before" "$(probe 9>&-)")
+        [ -z "$lost" ] && break
+        [ "$try" -ge "$TEST_TRIES" ] && break
+        # A DNS filter that has restarted can leave dnsmasq holding failed answers.
+        case "$lost" in *dns*|*ad-blocking*) [ "$try" = 12 ] && killall -HUP dnsmasq 2>/dev/null ;; esac
+        try=$((try + 1))
+        sleep "$TEST_WAIT"
+    done
+
+    [ "$rc" = 0 ] || echo "✘ apk reported an error (exit status $rc)"
+    [ -z "$lost" ] || fail "these worked before the update and do not now: $lost— your settings backup is $f"
+    [ "$rc" = 0 ] || fail "not everything was installed. Your settings backup is $f"
+    [ -f "$RUN/reboot" ] && echo "  A restart is recommended. Use Reboot when it suits you."
+    done_ok "updated, and everything that worked before still works"
+}
+
+# Print the log as it grows, until the update says how it ended.
+follow() {
+    n=0
+    idle=0
+    while :; do
+        ended=""
+        grep -q '^##result=' "$RUN/log" && ended=1
+        total=$(wc -l <"$RUN/log")
+        if [ "$total" -gt "$n" ]; then
+            sed -n "$((n + 1)),${total}p" "$RUN/log"
+            n=$total
+        fi
+        [ -n "$ended" ] && return 0
+        if running; then idle=0; else idle=$((idle + 1)); fi
+        [ "$idle" -ge 3 ] && { echo '✘ the update stopped without finishing'; echo '##result=fail'; return 1; }
+        sleep "$FOLLOW_WAIT"
+    done
+}
+
+# Started by `upgrade` below, never from SSH: the key runs this file with no arguments.
+if [ "$1" = _worker ]; then
+    worker "$2"
+fi
+[ "$#" = 0 ] || { echo "refused: this file takes its command from SSH"; exit 2; }
+
+set -f
+# shellcheck disable=SC2086
+set -- $SSH_ORIGINAL_COMMAND
+case "$#:${1:-}" in
+    0:|1:status)
+        running && { echo "an update is still running on this router"; exit 3; }
+        status
+        ;;
+    2:upgrade)
+        case $2 in *[!0-9a-f]*) echo "refused: bad digest"; exit 2 ;; esac
+        [ "${#2}" = 64 ] || { echo "refused: bad digest"; exit 2; }
+        mkdir -p "$RUN" && chmod 700 "$RUN" || exit 1
+        exec 9>"$RUN/lock"
+        flock -n 9 || { echo "refused: an update is already running"; exit 3; }
+        : >"$RUN/log"
+        # Its own session: a dropped connection (or a restarted network) does not stop the update. It
+        # inherits the lock, which is what "running" means.
+        setsid sh "$0" _worker "$2" </dev/null >>"$RUN/log" 2>&1 &
+        exec 9>&-
+        follow
+        ;;
+    1:log)
+        cat "$RUN/log" 2>/dev/null
+        if running; then echo '##running=1'; else echo '##running=0'; fi
+        ;;
+    1:reboot)
+        running && { echo "refused: an update is running"; exit 3; }
+        setsid sh -c 'sleep 2; reboot' </dev/null >/dev/null 2>&1 &
+        echo "rebooting"
+        ;;
+    *)
+        echo "refused: unknown command"
+        exit 2
+        ;;
+esac
