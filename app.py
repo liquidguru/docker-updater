@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import os
+import posixpath
 import re
 import secrets
 import shlex
@@ -74,7 +75,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.7.2"
+APP_VERSION          = "2.7.3"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -512,6 +513,37 @@ def _mounts_from_hcfg(hcfg: dict):
     return out or None
 
 
+def _keep_anonymous_volumes(attrs: dict) -> dict:
+    """The container's HostConfig, naming the volumes Docker created for it (an
+    image's VOLUME line, `-v /path`, a volume mount with no source). Those names
+    are only in the top-level Mounts, so a recreate from HostConfig alone starts
+    on new, empty volumes and the data is left behind."""
+    hcfg = dict(attrs.get("HostConfig") or {})
+    volumes = {posixpath.normpath(m["Destination"]): m for m in (attrs.get("Mounts") or [])
+               if m.get("Type") == "volume" and m.get("Name") and m.get("Destination")}
+    listed = set()
+    binds = []
+    for bind in hcfg.get("Binds") or []:
+        parts = bind.split(":")
+        if len(parts) >= 2:
+            listed.add(posixpath.normpath(parts[1]))
+        elif posixpath.normpath(bind) in volumes:
+            continue          # a bare path: named below instead
+        binds.append(bind)
+    mounts = []
+    for mount in hcfg.get("Mounts") or []:
+        target = posixpath.normpath(mount.get("Target") or "")
+        listed.add(target)
+        if mount.get("Type", "volume") == "volume" and not mount.get("Source") and target in volumes:
+            mount = dict(mount, Source=volumes[target]["Name"])
+        mounts.append(mount)
+    binds += [f"{m['Name']}:{m['Destination']}" + ("" if m.get("RW", True) else ":ro")
+              for target, m in volumes.items() if target not in listed]
+    hcfg["Binds"] = binds or None
+    hcfg["Mounts"] = mounts or None
+    return hcfg
+
+
 # HostConfig keys the recreate code sets itself, plus the one that belongs to the
 # old container alone. Every other key is carried over as the daemon reported it.
 _HOSTCONFIG_HANDLED = frozenset({
@@ -712,12 +744,12 @@ def _rejoin_one(client, host_id: str, name: str, dep: str, was_running: bool,
     if not _same_image_content(client, image, attrs.get("Image")):
         raise RuntimeError(f"the '{image}' tag has moved since it was created, so recreating "
                            "it here would also upgrade it")
-    new_hcfg = _remap_namespaces(hcfg)
+    new_hcfg = _remap_namespaces(_keep_anonymous_volumes(attrs))
     for key in stale:
         new_hcfg[key] = f"container:{new_id}"
     network_mode = new_hcfg.get("NetworkMode", "bridge")
     hc = client.api.create_host_config(
-        binds=(new_hcfg.get("Binds") or []) + _anonymous_volume_binds(attrs),
+        binds=new_hcfg.get("Binds") or [],
         mounts=_mounts_from_hcfg(new_hcfg),
         port_bindings=new_hcfg.get("PortBindings") or {},
         network_mode=network_mode,
@@ -775,18 +807,6 @@ def _rejoin_one(client, host_id: str, name: str, dep: str, was_running: bool,
     emit(f"  '{dep}' recreated against the new '{name}'"
          + (" and running." if was_running else " (left stopped)."))
     _rejoin_dependents(client, host_id, dep, below, container.id, created["Id"], emit)
-
-
-def _anonymous_volume_binds(attrs: dict) -> list:
-    """Binds naming the volumes Docker created for an image's VOLUME lines. They
-    appear only in the top-level Mounts, so a recreate would otherwise start on
-    new, empty ones."""
-    hcfg = attrs.get("HostConfig") or {}
-    listed = {parts[1] for b in (hcfg.get("Binds") or []) if len(parts := b.split(":")) >= 2}
-    listed |= {m.get("Target") for m in (hcfg.get("Mounts") or [])}
-    return [f"{m['Name']}:{m['Destination']}" + ("" if m.get("RW", True) else ":ro")
-            for m in (attrs.get("Mounts") or [])
-            if m.get("Type") == "volume" and m.get("Name") and m.get("Destination") not in listed]
 
 
 def _missing_namespace(client, hcfg: dict) -> str | None:
@@ -1686,6 +1706,11 @@ def _run_self_update_helper(*, supervised=False) -> None:
     def note(line: str) -> None:
         print(f"[self-update-helper] {line}")
     try:
+        old_container = client.containers.get(name)
+        if old_container.id != spec.get("container_id", old_container.id):
+            raise RuntimeError("Updater identity changed before handoff")
+        hcfg = _keep_anonymous_volumes({"HostConfig": hcfg,
+                                        "Mounts": old_container.attrs.get("Mounts")})
         network_mode = hcfg.get("NetworkMode", "bridge")
         hc = client.api.create_host_config(
             binds=hcfg.get("Binds") or [],
@@ -1710,9 +1735,6 @@ def _run_self_update_helper(*, supervised=False) -> None:
                 simple_net_name: client.api.create_endpoint_config(
                     **_endpoint_kwargs(full_nets[simple_net_name]))
             })
-        old_container = client.containers.get(name)
-        if old_container.id != spec.get("container_id", old_container.id):
-            raise RuntimeError("Updater identity changed before handoff")
         previous_id = old_container.id
         dependents = _namespace_dependents(client, name, previous_id, note)
         cutover = _Cutover(client, name, old_container, prior, print, track=True)
@@ -4025,7 +4047,7 @@ def apply_update(container_name: str, host_id: str = "local",
         old_id      = container.id
         attrs       = container.attrs
         cfg         = attrs["Config"]
-        hcfg        = attrs["HostConfig"]
+        hcfg        = _keep_anonymous_volumes(attrs)
         nets        = attrs["NetworkSettings"]["Networks"]
         image_name  = cfg.get("Image", "?")
         old_image_id = attrs.get("Image")
@@ -4494,7 +4516,7 @@ def apply_rollback(container_name: str, host_id: str = "local",
                      f"namespace and will be reconnected afterwards.")
             if _compose_project(cfg):
                 outgoing_copy = _create_backup_clone(
-                    client, container_name, cfg, current.attrs["HostConfig"],
+                    client, container_name, cfg, _keep_anonymous_volumes(current.attrs),
                     current.attrs["NetworkSettings"]["Networks"], cfg["Image"],
                     current.id, current.attrs.get("Image"), emit, rollback=True)
                 if outgoing_copy is None:

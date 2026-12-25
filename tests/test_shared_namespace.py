@@ -218,13 +218,6 @@ class SharedNamespaceTests(SafetyTestBase):
         self.mod._rejoin_dependents(None, "local", "web", {}, OLD, NEW, lambda line: None)
         self.assertEqual(self.mod._replaced_ids[OLD], NEW)
 
-    def test_anonymous_volumes_are_carried_over(self):
-        attrs = {"HostConfig": {"Binds": ["/srv:/srv"], "Mounts": [{"Target": "/named"}]},
-                 "Mounts": [{"Type": "volume", "Name": "f00d", "Destination": "/data", "RW": True},
-                            {"Type": "volume", "Name": "named", "Destination": "/named"},
-                            {"Type": "bind", "Source": "/srv", "Destination": "/srv"}]}
-        self.assertEqual(self.mod._anonymous_volume_binds(attrs), ["f00d:/data"])
-
 
 class SharedNamespaceRollbackTests(SafetyTestBase):
     def setUp(self):

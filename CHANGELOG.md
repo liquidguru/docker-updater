@@ -2,6 +2,12 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.7.3] — 2026-12-26
+
+### Fixed
+- **An update no longer starts a container on new, empty anonymous volumes.** Data in a volume Docker named itself (from an image's `VOLUME` line, `-v /path`, or a Compose volume with no name) was left behind when the container was recreated, and for a Compose service a rollback did not bring it back either. The same volumes are now mounted again. As with `docker compose up`, a volume is kept even if a newer image ships different files at that path.
+- If an earlier update left you with an empty app: the old data is probably still on disk in an unused volume. **Do not run `docker volume prune`** until you have checked `docker volume ls -f dangling=true`.
+
 ## [2.7.2] — 2026-12-25
 
 ### Fixed
