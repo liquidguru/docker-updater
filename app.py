@@ -74,7 +74,7 @@ def _load_or_create_secret_key() -> str:
 
 # DATA_DIR is defined below; secret key applied after constants.
 
-APP_VERSION          = "2.7.1"
+APP_VERSION          = "2.7.2"
 # Dashboard themes. Keep in sync with the [data-theme="..."] blocks in
 # templates/index.html — an unknown value falls back to DEFAULT_THEME.
 THEMES               = ["github", "midnight", "nord", "dracula", "carbon", "light"]
@@ -571,6 +571,238 @@ def _container_extras(cfg: dict, healthcheck: dict | None = None) -> dict:
     return extras
 
 
+# ── Containers that share another container's namespace ───────────────────────
+# `network_mode: "service:x"` (likewise `pid:` and `ipc:`) is stored as
+# `container:<ID of x>`. Recreating x changes that ID, and the containers that
+# joined it keep running cut off and then cannot start at all ("No such
+# container"). Docker cannot edit the reference, so they are recreated too.
+_NAMESPACE_KEYS = ("NetworkMode", "PidMode", "IpcMode")
+_REJOIN_WAIT_SECONDS = 900
+_replaced_ids: dict[str, str] = {}   # old ID -> replacement, since startup
+
+
+def _namespace_ref(value) -> str | None:
+    text = str(value or "")
+    return text[len("container:"):] if text.startswith("container:") else None
+
+
+def _refers_to(ref: str, name: str, container_id: str | None) -> bool:
+    return ref == name or (len(ref) >= 12 and (container_id or "").startswith(ref))
+
+
+def _joins(hcfg: dict, name: str, container_id: str | None) -> bool:
+    refs = (_namespace_ref(hcfg.get(key)) for key in _NAMESPACE_KEYS)
+    return any(ref and _refers_to(ref, name, container_id) for ref in refs)
+
+
+def _identity_kwargs(cfg: dict, network_mode) -> dict:
+    """Hostname and exposed ports for create_container. Docker refuses both on a
+    container that joins another container's network."""
+    if _namespace_ref(network_mode):
+        return {"hostname": "", "ports": None}
+    return {"hostname": _recreate_hostname(cfg), "ports": _exposed_ports(cfg) or None}
+
+
+def _remap_namespaces(hcfg: dict) -> dict:
+    """Follow a referenced container that was replaced while this one was being
+    updated, so it is not recreated against an ID that has gone."""
+    out = dict(hcfg)
+    for key in _NAMESPACE_KEYS:
+        ref = _namespace_ref(out.get(key))
+        if ref in _replaced_ids:
+            out[key] = f"container:{_replaced_ids[ref]}"
+    return out
+
+
+def _namespace_dependents(client, name: str, container_id: str | None, emit) -> dict:
+    """{name: (was it running, its own dependents)} for everything that joins
+    `name`, the whole tree. Read before the target is stopped: stopping it can
+    stop the containers below it, at any depth."""
+    try:
+        others = [c for c in client.containers.list(all=True, ignore_removed=True)
+                  if not _is_helper_container(c.name)]   # our own backups
+        seen = {name}
+
+        def below(target: str, target_id: str | None) -> dict:
+            found = {}
+            for c in others:
+                if c.name in seen or c.id == target_id:
+                    continue
+                if _joins(c.attrs.get("HostConfig") or {}, target, target_id):
+                    seen.add(c.name)
+                    running = c.status in ("running", "restarting")
+                    found[c.name] = (running, below(c.name, c.id))
+            return found
+
+        return below(name, container_id)
+    except Exception as exc:
+        emit(f"  Warning: could not check which containers share this one's network: {exc}")
+        return {}
+
+
+def _rejoin_dependents(client, host_id: str, name: str, dependents: dict,
+                       old_id: str | None, new_id: str | None, emit) -> None:
+    """Point everything that joined `name` at the container now holding that
+    name: restart it if its reference is still good, otherwise recreate it.
+    Never raises: the target's own update has already finished."""
+    if not old_id or not new_id:
+        return
+    if old_id != new_id:
+        for key, value in list(_replaced_ids.items()):
+            if value == old_id:
+                _replaced_ids[key] = new_id
+        _replaced_ids[old_id] = new_id
+        _replaced_ids.pop(new_id, None)
+    if not dependents:
+        return
+    emit(f"▶ Reconnecting containers that share '{name}': {', '.join(dependents)}")
+    for dep, (was_running, below) in dependents.items():
+        advice = (f"Recreate it yourself, for Compose: docker compose up -d "
+                  f"--no-deps --force-recreate <service of {dep}>")
+        claimed = None
+        try:
+            # It may be in the middle of its own update: wait, don't skip it.
+            for _ in range(_REJOIN_WAIT_SECONDS // 5):
+                claimed = _reserve_operation(dep, host_id)
+                if claimed is not None:
+                    break
+                time.sleep(5)
+            if claimed is None:
+                raise RuntimeError("it is still busy with another operation")
+            _rejoin_one(client, host_id, name, dep, was_running, below, old_id, new_id, emit)
+        except Exception as exc:
+            emit(f"  WARNING: '{dep}' is not connected to '{name}': {exc}")
+            emit(f"  {advice}")
+        finally:
+            if claimed is not None:
+                with _logs_lock:
+                    _update_running.discard(_container_key(dep, host_id))
+
+
+def _rejoin_one(client, host_id: str, name: str, dep: str, was_running: bool,
+                below: dict, old_id: str, new_id: str, emit) -> None:
+    container = client.containers.get(dep)
+    attrs = container.attrs
+    cfg, hcfg = attrs["Config"], attrs["HostConfig"]
+    stale = [key for key in _NAMESPACE_KEYS
+             if old_id != new_id and (ref := _namespace_ref(hcfg.get(key)))
+             and ref != name and _refers_to(ref, name, old_id)]
+    if not stale and not _joins(hcfg, name, new_id):
+        return
+    # By ID only: a container that joins our network has our hostname too.
+    if host_id == "local" and _OWN_CONTAINER_ID and container.id.startswith(_OWN_CONTAINER_ID):
+        raise RuntimeError("this is docker-updater itself, which cannot do that to itself here")
+    if _auto_remove(attrs):
+        raise RuntimeError("it was started with --rm, so stopping it would delete it")
+    if not stale:
+        if was_running:
+            container.restart(timeout=30)
+            _ok, _, why = _container_is_up(client, dep)
+            if not _ok:
+                raise RuntimeError(f"did not stay up after a restart: {why}")
+            emit(f"  '{dep}' restarted.")
+            _rejoin_dependents(client, host_id, dep, below, container.id, container.id, emit)
+        return
+    if host_id == "local":
+        with _state_lock:
+            if dep in load_state().get("pending_operations", {}):
+                raise RuntimeError("resolve its interrupted operation first")
+
+    image = cfg.get("Image")
+    if not _same_image_content(client, image, attrs.get("Image")):
+        raise RuntimeError(f"the '{image}' tag has moved since it was created, so recreating "
+                           "it here would also upgrade it")
+    new_hcfg = _remap_namespaces(hcfg)
+    for key in stale:
+        new_hcfg[key] = f"container:{new_id}"
+    network_mode = new_hcfg.get("NetworkMode", "bridge")
+    hc = client.api.create_host_config(
+        binds=(new_hcfg.get("Binds") or []) + _anonymous_volume_binds(attrs),
+        mounts=_mounts_from_hcfg(new_hcfg),
+        port_bindings=new_hcfg.get("PortBindings") or {},
+        network_mode=network_mode,
+        restart_policy=new_hcfg.get("RestartPolicy"),
+        cap_add=new_hcfg.get("CapAdd"), cap_drop=new_hcfg.get("CapDrop"),
+        privileged=new_hcfg.get("Privileged", False),
+        security_opt=new_hcfg.get("SecurityOpt"), devices=new_hcfg.get("Devices"),
+        extra_hosts=new_hcfg.get("ExtraHosts"), dns=new_hcfg.get("Dns"),
+        dns_search=new_hcfg.get("DnsSearch"), volumes_from=new_hcfg.get("VolumesFrom"),
+        pid_mode=new_hcfg.get("PidMode") or "", ipc_mode=new_hcfg.get("IpcMode") or "",
+        tmpfs=new_hcfg.get("Tmpfs"),
+    )
+    _carry_over_hostconfig(hc, new_hcfg)
+    specs = _network_specs(attrs["NetworkSettings"]["Networks"], container.id)
+    first = next(iter(specs), None)
+    nc = None
+    if first:
+        nc = client.api.create_networking_config(
+            {first: client.api.create_endpoint_config(**_endpoint_kwargs(specs[first]))})
+
+    cutover = _Cutover(client, dep, container, None, emit, track=host_id == "local")
+    # Its own `_old` backup is left alone. The original cannot start any more
+    # (its reference has gone), so a restore must not try to.
+    cutover.park = f"{dep}_rollingback"
+    cutover.was_running = False
+    created = None
+    try:
+        cutover.begin()
+        created = client.api.create_container(
+            image=image, name=dep, user=cfg.get("User", ""),
+            detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
+            entrypoint=cfg.get("Entrypoint"), labels=cutover.labels(cfg),
+            volumes=list((cfg.get("Volumes") or {}).keys()) or None,
+            working_dir=cfg.get("WorkingDir", ""),
+            host_config=hc, networking_config=nc,
+            **_identity_kwargs(cfg, network_mode),
+            **_container_extras(cfg, _own_healthcheck(client, cfg, attrs.get("Image"))),
+        )
+        for net, spec in specs.items():
+            if net != first:
+                client.api.connect_container_to_network(created["Id"], net, **_endpoint_kwargs(spec))
+        if was_running:
+            client.api.start(created["Id"])
+            _ok, _, why = _container_is_up(client, dep)
+            if not _ok:
+                raise RuntimeError(f"the new container did not stay up: {why}")
+    except Exception:
+        cutover.restore(created)
+        raise
+    cutover.commit()
+    try:
+        container.remove()
+    except Exception as exc:
+        emit(f"  '{cutover.park}' needs manual cleanup: {exc}")
+    emit(f"  '{dep}' recreated against the new '{name}'"
+         + (" and running." if was_running else " (left stopped)."))
+    _rejoin_dependents(client, host_id, dep, below, container.id, created["Id"], emit)
+
+
+def _anonymous_volume_binds(attrs: dict) -> list:
+    """Binds naming the volumes Docker created for an image's VOLUME lines. They
+    appear only in the top-level Mounts, so a recreate would otherwise start on
+    new, empty ones."""
+    hcfg = attrs.get("HostConfig") or {}
+    listed = {parts[1] for b in (hcfg.get("Binds") or []) if len(parts := b.split(":")) >= 2}
+    listed |= {m.get("Target") for m in (hcfg.get("Mounts") or [])}
+    return [f"{m['Name']}:{m['Destination']}" + ("" if m.get("RW", True) else ":ro")
+            for m in (attrs.get("Mounts") or [])
+            if m.get("Type") == "volume" and m.get("Name") and m.get("Destination") not in listed]
+
+
+def _missing_namespace(client, hcfg: dict) -> str | None:
+    """The reference a container cannot start with: its target is gone or stopped."""
+    for key in _NAMESPACE_KEYS:
+        ref = _namespace_ref(hcfg.get(key))
+        if not ref:
+            continue
+        try:
+            if client.containers.get(ref).status != "running":
+                return ref
+        except docker.errors.NotFound:
+            return ref
+    return None
+
+
 # ── Compose-managed containers and their rollback backup (issue #39) ──────────
 # Docker Compose finds a service's containers by their `com.docker.compose.*`
 # labels, never by name, and a container's labels cannot be changed once it
@@ -955,13 +1187,13 @@ def _create_backup_clone(client, name: str, cfg: dict, hcfg: dict, nets: dict,
         labels[_BACKUP_NETS_LABEL] = json.dumps(specs)
         created = client.api.create_container(
             image=image_name, name=tmp,
-            hostname=_recreate_hostname(cfg), user=cfg.get("User", ""),
+            user=cfg.get("User", ""),
             detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
             entrypoint=cfg.get("Entrypoint"), labels=labels,
             volumes=list((cfg.get("Volumes") or {}).keys()) or None,
             working_dir=cfg.get("WorkingDir", ""),
-            ports=_exposed_ports(cfg) or None,
             host_config=hc, networking_config=nc,
+            **_identity_kwargs(cfg, net_mode),
             **_container_extras(cfg, _own_healthcheck(client, cfg, old_image_id)),
         )
         clone = client.containers.get(tmp)
@@ -1449,6 +1681,10 @@ def _run_self_update_helper(*, supervised=False) -> None:
             pass
     print(f"[self-update-helper] Recreating {name} with {image_name}...")
     new_c = None
+    dependents, previous_id = {}, ""
+
+    def note(line: str) -> None:
+        print(f"[self-update-helper] {line}")
     try:
         network_mode = hcfg.get("NetworkMode", "bridge")
         hc = client.api.create_host_config(
@@ -1477,6 +1713,8 @@ def _run_self_update_helper(*, supervised=False) -> None:
         old_container = client.containers.get(name)
         if old_container.id != spec.get("container_id", old_container.id):
             raise RuntimeError("Updater identity changed before handoff")
+        previous_id = old_container.id
+        dependents = _namespace_dependents(client, name, previous_id, note)
         cutover = _Cutover(client, name, old_container, prior, print, track=True)
         cutover.supervised = supervised
         cutover.begin(self_update=True)
@@ -1484,13 +1722,13 @@ def _run_self_update_helper(*, supervised=False) -> None:
 
         new_c = client.api.create_container(
             image=image_name, name=name,
-            hostname=_recreate_hostname(cfg), user=cfg.get("User", ""),
+            user=cfg.get("User", ""),
             detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
             entrypoint=cfg.get("Entrypoint"), labels=cutover.labels(cfg),
             volumes=list((cfg.get("Volumes") or {}).keys()) or None,
             working_dir=cfg.get("WorkingDir", ""),
-            ports=_exposed_ports(cfg) or None,
             host_config=hc, networking_config=simple_nc,
+            **_identity_kwargs(cfg, network_mode),
             **_container_extras(cfg, spec.get("healthcheck")),
         )
 
@@ -1564,6 +1802,7 @@ def _run_self_update_helper(*, supervised=False) -> None:
         cutover.marked = False  # Never roll back a verified replacement during cleanup.
         cutover.commit()
         _helper_drop_clone(clone)
+        _rejoin_dependents(client, "local", name, dependents, previous_id, new_c["Id"], note)
 
     except Exception as recreate_err:
         # ── Failure: roll back to _old ────────────────────────────────────────
@@ -1576,6 +1815,9 @@ def _run_self_update_helper(*, supervised=False) -> None:
                 cutover.restore(new_c)
                 print("[self-update-helper] Rollback successful — previous container restored."
                       if touched else f"[self-update-helper] {name} was not stopped or changed.")
+                if touched:
+                    _rejoin_dependents(client, "local", name, dependents,
+                                       previous_id, previous_id, note)
             except Exception as rb_err:
                 print(f"[self-update-helper] Rollback also failed: {rb_err}")
 
@@ -3798,6 +4040,10 @@ def apply_update(container_name: str, host_id: str = "local",
         emit(f"Host      : {host_id}")
         emit(f"Image     : {image_name}")
         emit("")
+        dependents = _namespace_dependents(client, container_name, old_id, emit)
+        if dependents:
+            emit(f"Note: {', '.join(dependents)} share(s) this container's network or "
+                 f"namespace and will be reconnected afterwards.")
         if _compose_project(cfg):
             emit("▶ Preparing a Compose-safe backup copy...")
             _backup_clone = _create_backup_clone(client, container_name, cfg, hcfg, nets,
@@ -3938,6 +4184,7 @@ def apply_update(container_name: str, host_id: str = "local",
 
         emit("▶ Recreating container...")
 
+        hcfg = _remap_namespaces(hcfg)
         network_mode = hcfg.get("NetworkMode", "bridge")
         hc = client.api.create_host_config(
             binds=hcfg.get("Binds") or [],
@@ -3975,13 +4222,13 @@ def apply_update(container_name: str, host_id: str = "local",
             cutover.begin()
             new_c = client.api.create_container(
                 image=image_name, name=container_name,
-                hostname=_recreate_hostname(cfg), user=cfg.get("User", ""),
+                user=cfg.get("User", ""),
                 detach=True, environment=cfg.get("Env"), command=cfg.get("Cmd"),
                 entrypoint=cfg.get("Entrypoint"), labels=cutover.labels(cfg),
                 volumes=list((cfg.get("Volumes") or {}).keys()) or None,
                 working_dir=cfg.get("WorkingDir", ""),
-                ports=_exposed_ports(cfg) or None,
                 host_config=hc, networking_config=simple_nc,
+                **_identity_kwargs(cfg, network_mode),
                 **_container_extras(cfg, _hc_override),
             )
 
@@ -4048,6 +4295,9 @@ def apply_update(container_name: str, host_id: str = "local",
                 cutover.restore(new_c)
                 emit("  Rollback successful — previous container restored." if touched
                      else f"  '{container_name}' was not stopped or changed.")
+                if touched:   # a restart gives it a new namespace
+                    _rejoin_dependents(client, host_id, container_name, dependents,
+                                       old_id, old_id, emit)
             except _OriginalGone as gone:
                 emit(f"  {gone}")
             except Exception as rb_err:
@@ -4096,6 +4346,8 @@ def apply_update(container_name: str, host_id: str = "local",
                     hs.setdefault("rollbacks", {}).pop(container_name, None)
                 save_host_state(host_id, hs)
         cutover.commit()
+        _rejoin_dependents(client, host_id, container_name, dependents,
+                           old_id, new_c["Id"], emit)
         # ── Restart sibling compose-stack members (opt-in, issue #12) ─────────
         try:
             with _state_lock:
@@ -4209,6 +4461,12 @@ def apply_rollback(container_name: str, host_id: str = "local",
             emit("  Note: the backup's image can't be looked up any more (normal on the "
                  "containerd image store). Continuing: if the backup does not start, "
                  "the current container is restored.")
+        _dead = _missing_namespace(client, old_container.attrs.get("HostConfig") or {})
+        if _dead:
+            emit(f"\nERROR: The backup joins the network or namespace of container {_dead[:12]}, "
+                 "which no longer exists or is stopped, so it could not start.")
+            emit("  The current container has NOT been touched.")
+            raise RuntimeError("rollback aborted — the backup's shared container is gone")
         emit(f"  Backup OK — '{old_name}' ({_bk_image}).")
 
         with _state_lock:
@@ -4219,6 +4477,7 @@ def apply_rollback(container_name: str, host_id: str = "local",
             raise RuntimeError("Resolve the interrupted operation before rollback.")
         emit("▶ Stopping current container...")
         cutover = None
+        dependents, outgoing_id = {}, ""
         try:
             current = client.containers.get(container_name)
         except docker.errors.NotFound:
@@ -4228,6 +4487,11 @@ def apply_rollback(container_name: str, host_id: str = "local",
                 raise RuntimeError(f"'{container_name}' was started with --rm; stopping it would delete "
                                    "it, so it has not been touched.")
             cfg = current.attrs["Config"]
+            outgoing_id = current.id
+            dependents = _namespace_dependents(client, container_name, outgoing_id, emit)
+            if dependents:
+                emit(f"Note: {', '.join(dependents)} share(s) this container's network or "
+                     f"namespace and will be reconnected afterwards.")
             if _compose_project(cfg):
                 outgoing_copy = _create_backup_clone(
                     client, container_name, cfg, current.attrs["HostConfig"],
@@ -4248,6 +4512,8 @@ def apply_rollback(container_name: str, host_id: str = "local",
                 emit(why)
                 cutover.restore()
                 emit("  Previous container is running again.")
+                _rejoin_dependents(client, host_id, container_name, dependents,
+                                   outgoing_id, outgoing_id, emit)
 
         emit("▶ Restoring previous container...")
         _compose_safe = bool((old_container.attrs.get("Config", {}).get("Labels") or {})
@@ -4400,6 +4666,8 @@ def apply_rollback(container_name: str, host_id: str = "local",
                 hs.setdefault("history", []).insert(0, history_entry)
                 hs["history"] = hs["history"][:50]
                 save_host_state(host_id, hs)
+        _rejoin_dependents(client, host_id, container_name, dependents,
+                           outgoing_id, old_container.id, emit)
 
     except Exception as e:
         emit(f"\nERROR: {e}")

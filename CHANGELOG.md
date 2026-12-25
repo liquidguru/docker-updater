@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.7.2] — 2026-12-25
+
+### Fixed
+- **Updating a container no longer breaks the ones that share its network.** A service with `network_mode: "service:x"` (or the same for `pid` or `ipc`) points at the ID of the container it joins, so it lost its network when that one was recreated, and could not start after a reboot. Such containers are now recreated against the new one, or restarted when a restart is enough, after an update, a rollback or a failed update. One that cannot be handled safely (for example its image tag has moved) is left alone, with a warning in the log saying what to run.
+
 ## [2.7.1] — 2026-12-25
 
 ### Fixed
