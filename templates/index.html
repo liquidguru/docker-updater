@@ -134,7 +134,8 @@
   .mark { width:1.15em; height:1.15em; vertical-align:-.22em; flex-shrink:0; }
   .mark circle { fill:var(--green); } .mark-warn circle { fill:var(--orange); } .mark-bad circle { fill:var(--red); }
   .mark path { fill:none; stroke:var(--bg); stroke-width:2.8; stroke-linecap:round; stroke-linejoin:round; }
-  .big-tick { width:72px; height:72px; display:block; margin:0 auto 10px; }
+  .big-tick { width:48px; height:48px; display:block; margin:0 auto 4px; }
+  .empty.done { padding:14px 24px; }
   .big-tick circle { fill:var(--green); } .big-tick .halo { fill-opacity:.14; }
   .big-tick path { fill:none; stroke:var(--bg); stroke-width:4.5; stroke-linecap:round; stroke-linejoin:round; }
   .empty { text-align:center; padding:48px 24px; color:var(--muted); }
@@ -890,7 +891,7 @@
     }
     const rows = pk.length
       ? pk.map(p => sysPkgRowHtml(m, p)).join('')
-      : (m.status === 'online' ? `<div class="empty" style="padding:14px">${bigTick()}<strong>${t('sys.none_pending')}</strong></div>` : '');
+      : (m.status === 'online' ? `<div class="empty done">${bigTick()}<strong>${t('sys.none_pending')}</strong></div>` : '');
     const all = installable
       ? `<button class="btn-primary btn-sm" ${m.updating || m.blocked_by ? 'disabled' : ''} onclick="sysUpdateAll(${idArg}, ${installable})">${t('btn.sys_update_all', {n: installable})}</button>` : '';
     const busy = m.updating ? `<span class="badge-status badge-updating"><span class="spinner"></span> ${t('badge.updating')}</span>` : '';
@@ -2224,7 +2225,8 @@
         all:      { e:'🐳', t: t('empty.all_title'),      s: t('empty.all_desc') },
       };
       const m = msgs[tab] || msgs.all;
-      list.innerHTML = `<div class="empty"><span class="emoji">${m.e}</span><strong>${m.t}</strong><p style="margin-top:6px">${m.s}</p></div>`;
+      const done = tab === 'update';
+      list.innerHTML = `<div class="empty${done ? ' done' : ''}">${done ? m.e : `<span class="emoji">${m.e}</span>`}<strong>${m.t}</strong><p style="margin-top:${done ? 2 : 6}px">${m.s}</p></div>`;
       return;
     }
     list.innerHTML = visible.map(c => cardHTML(c)).join('');
