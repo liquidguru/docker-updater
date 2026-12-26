@@ -2338,10 +2338,21 @@
     </div>`;
   }
 
+  // <history-filter>
+  // A failed update that a later one put right is not worth a second row (its Log
+  // button shows the latest run anyway). A rollback or recovery is not an update.
+  function withoutResolvedFailures(history) {
+    const updated = h => h.status === 'success' && h.image !== '↩ rollback' && !h.recovery;
+    return history.filter(h => h.status === 'success' || !history.some(later => updated(later)
+      && later.container === h.container && (later.host_id || 'local') === (h.host_id || 'local')
+      && Date.parse(later.updated_at) > Date.parse(h.updated_at)));
+  }
+  // </history-filter>
+
   function renderHistory(history) {
     const el = document.getElementById('history-list');
     if (!history.length) { el.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:8px 0">${t('empty.history')}</div>`; return; }
-    el.innerHTML = history.map(h => {
+    el.innerHTML = withoutResolvedFailures(history).map(h => {
       const ok = h.status === 'success';
       const hostLabel = multiHost && h.host_id && h.host_id !== 'local'
         ? `<span class="host-chip" style="margin-left:4px">${esc(h.host_id)}</span>` : '';
