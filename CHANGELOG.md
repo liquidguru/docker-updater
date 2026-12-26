@@ -2,6 +2,12 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.7.4] — 2026-12-27
+
+### Changed
+- **Drawn status marks instead of emoji.** The ticks for "All up to date", Recent Updates, the System tab and success messages (and the warning and failed marks in Recent Updates) now look the same on every device and follow the theme. Machine cards on the System tab show a tick when up to date.
+- The "All up to date" box takes about half the height.
+
 ## [2.7.3] — 2026-12-26
 
 ### Fixed
