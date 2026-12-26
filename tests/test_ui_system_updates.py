@@ -161,6 +161,7 @@ class SystemUpdatesUiTests(unittest.TestCase):
         script = HARNESS % {
             "catalog": json.dumps(CATALOG["en"]),
             "helpers": "\n".join([
+                _extract(r"// <status-marks>.*?// </status-marks>"),
                 _extract(r"  function timeAgo\(iso\) \{.*?\n  \}\n"),
                 _extract(r"  function esc\(s\) \{.*?\n  \}\n"),
             ]),

@@ -131,6 +131,12 @@
   header { overflow:hidden; scrollbar-gutter:stable; scrollbar-width:thin; }
   .wrap { max-width:1100px; margin:0 auto; }
 
+  .mark { width:1.15em; height:1.15em; vertical-align:-.22em; flex-shrink:0; }
+  .mark circle { fill:var(--green); } .mark-warn circle { fill:var(--orange); } .mark-bad circle { fill:var(--red); }
+  .mark path { fill:none; stroke:var(--bg); stroke-width:2.8; stroke-linecap:round; stroke-linejoin:round; }
+  .big-tick { width:72px; height:72px; display:block; margin:0 auto 10px; }
+  .big-tick circle { fill:var(--green); } .big-tick .halo { fill-opacity:.14; }
+  .big-tick path { fill:none; stroke:var(--bg); stroke-width:4.5; stroke-linecap:round; stroke-linejoin:round; }
   .empty { text-align:center; padding:48px 24px; color:var(--muted); }
   .empty .emoji { font-size:36px; display:block; margin-bottom:10px; }
 
@@ -836,7 +842,7 @@
           ? `<div class="sys-sub" style="margin-bottom:8px;color:var(--orange)">⚠️ ${esc(t('sys.reboot_maybe', {pkgs: rebootPkgs.join(', ')}))}</div>`
           : heldRebootPkgs.length
           ? `<div class="sys-sub" style="margin-bottom:8px">${esc(t('sys.reboot_held', {pkgs: heldRebootPkgs.join(', ')}))}</div>`
-          : `<div class="sys-sub" style="margin-bottom:8px;color:var(--green)">✓ ${esc(t('sys.reboot_none'))}</div>`)
+          : `<div class="sys-sub" style="margin-bottom:8px;color:var(--green)">${mark()} ${esc(t('sys.reboot_none'))}</div>`)
       : '';
     const banners = [];
     if (m.status === 'rebooting') {
@@ -884,7 +890,7 @@
     }
     const rows = pk.length
       ? pk.map(p => sysPkgRowHtml(m, p)).join('')
-      : (m.status === 'online' ? `<div class="empty" style="padding:14px"><span class="emoji">✅</span><strong>${t('sys.none_pending')}</strong></div>` : '');
+      : (m.status === 'online' ? `<div class="empty" style="padding:14px">${bigTick()}<strong>${t('sys.none_pending')}</strong></div>` : '');
     const all = installable
       ? `<button class="btn-primary btn-sm" ${m.updating || m.blocked_by ? 'disabled' : ''} onclick="sysUpdateAll(${idArg}, ${installable})">${t('btn.sys_update_all', {n: installable})}</button>` : '';
     const busy = m.updating ? `<span class="badge-status badge-updating"><span class="spinner"></span> ${t('badge.updating')}</span>` : '';
@@ -1541,7 +1547,7 @@
       return {color: 'var(--muted)', html};
     }
     const removed = job.count || 0;
-    let html = removed > 0 ? esc(t('prune.freed', {freed: job.freed, count: removed})) : esc(t('prune.freed_none'));
+    let html = removed > 0 ? mark() + ' ' + esc(t('prune.freed', {freed: job.freed, count: removed})) : esc(t('prune.freed_none'));
     if (job.finished_at) {
       html += ` <span class="setting-note">${esc(t('prune.finished_ago', {ago: timeAgo(job.finished_at)}))}</span>`;
     }
@@ -1982,6 +1988,18 @@
     applyChrome(currentTab);
   }
 
+  // <status-marks>
+  // Drawn status marks: emoji look different on every device and ignore the theme.
+  const MARK_PATHS = {ok: 'M7.2 12.4l3.2 3.2 6.4-6.8', warn: 'M12 6.8v6.4M12 17v.1', bad: 'M8.4 8.4l7.2 7.2M15.6 8.4l-7.2 7.2'};
+  function mark(kind = 'ok') {
+    return `<svg class="mark mark-${kind}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="${MARK_PATHS[kind]}"/></svg>`;
+  }
+  function bigTick() {
+    return '<svg class="big-tick" viewBox="0 0 72 72" aria-hidden="true"><circle class="halo" cx="36" cy="36" r="34"/>'
+      + '<circle cx="36" cy="36" r="24"/><path d="M25 37l8 8 15-17"/></svg>';
+  }
+  // </status-marks>
+
   function summaryCard(label, value, note, colour) {
     return `<div class="summary-card"><span>${esc(label)}</span><b${colour ? ` style="color:${colour}"` : ''}>${esc(value)}</b><small>${esc(note)}</small></div>`;
   }
@@ -2033,7 +2051,7 @@
       }
       if (!notes.length && m.last_check) notes.push(t('card.checked', {when: timeAgo(m.last_check)}));
       return `<button type="button" class="summary-card" onclick="sysShow(${sysArg(m.id)})"><span>${esc(m.name)}</span>`
-        + `<b${colour ? ` style="color:${colour}"` : ''}>${esc(value)}</b><small>${esc(notes.join(' · '))}</small></button>`;
+        + `<b${colour ? ` style="color:${colour}"` : ''}>${m.status === 'online' && !pk.length ? mark() + ' ' : ''}${esc(value)}</b><small>${esc(notes.join(' · '))}</small></button>`;
     }).join('');
   }
 
@@ -2199,7 +2217,7 @@
     }
     if (!visible.length) {
       const msgs = {
-        update:   { e:'✅', t: t('empty.update_title'),   s: t('empty.update_desc') },
+        update:   { e: bigTick(), t: t('empty.update_title'),   s: t('empty.update_desc') },
         deferred: { e:'⏸', t: t('empty.deferred_title'), s: t('empty.deferred_desc') },
         ok:       { e:'🎉', t: t('empty.ok_title'),       s: t('empty.ok_desc') },
         unknown:  { e:'🔍', t: t('empty.unknown_title'),  s: t('empty.unknown_desc') },
@@ -2333,7 +2351,7 @@
         ? `<span style="color:var(--green);font-size:10px;white-space:nowrap;width:56px;display:inline-block;text-align:right">● ${t('hist.running')}</span>`
         : `<span style="color:var(--red);font-size:10px;white-space:nowrap;width:56px;display:inline-block;text-align:right">● ${t('hist.stopped')}</span>`;
       const statusOk  = ok || (isRunning && isUpToDate);
-      const icon      = statusOk ? '✅' : (isRunning ? '⚠️' : '❌');
+      const icon      = mark(statusOk ? 'ok' : (isRunning ? 'warn' : 'bad'));
       const iconTitle = (!ok && h.status) ? ` title="${esc(h.status)}"` : '';
       const iconCls   = statusOk ? 'history-status-success' : (isRunning ? '' : 'history-status-error');
       return `<div class="history-item">
@@ -2469,7 +2487,7 @@
     }
     if (testD.ok) {
       const keyNote = testD.accepted_key ? ('<br><small>' + t('hosts.key_note') + '</small>') : '';
-      res.innerHTML = `<div class="test-result ok">${t('hosts.connected', {version: testD.version, n: testD.containers, keyNote})}</div>`;
+      res.innerHTML = `<div class="test-result ok">${mark()} ${t('hosts.connected', {version: testD.version, n: testD.containers, keyNote})}</div>`;
     } else {
       res.innerHTML = `<div class="test-result error">❌ ${esc(testD.error)}</div>`;
     }
@@ -2492,7 +2510,7 @@
     if (d.ok) {
       document.getElementById('add-host-name').value = '';
       document.getElementById('add-host-url').value  = '';
-      res.innerHTML = `<div class="test-result ok">${t('hosts.added')}</div>`;
+      res.innerHTML = `<div class="test-result ok">${mark()} ${t('hosts.added')}</div>`;
       fetch('/api/check', {method:'POST'});
       loadSettings();
       fetchStatus();
@@ -2803,8 +2821,8 @@
       }).join('\n');
       out.scrollTop = out.scrollHeight;
       const last = d.logs[d.logs.length - 1] || '';
-      document.getElementById('log-status-text').textContent =
-        last.startsWith('SUCCESS') ? t('status.complete') : last.startsWith('ERROR') ? t('status.failed') : '';
+      document.getElementById('log-status-text').innerHTML =
+        last.startsWith('SUCCESS') ? mark() + ' ' + esc(t('status.complete')) : last.startsWith('ERROR') ? esc(t('status.failed')) : '';
     } catch (err) {
       document.getElementById('log-output').textContent = t('error.generic', {msg: err.message});
     }
@@ -2912,10 +2930,10 @@
           return;
         }
         const last = data.logs[data.logs.length-1] || '';
-        statusEl.textContent = wasCancelled ? t('status.cancelled')
-          : last.startsWith('SUCCESS') ? t('status.complete')
-          : last.startsWith('ERROR') ? t('status.failed')
-          : t('status.done');
+        statusEl.innerHTML = wasCancelled ? esc(t('status.cancelled'))
+          : last.startsWith('SUCCESS') ? mark() + ' ' + esc(t('status.complete'))
+          : last.startsWith('ERROR') ? esc(t('status.failed'))
+          : esc(t('status.done'));
         loadSettings();
         fetchStatus();
       }
