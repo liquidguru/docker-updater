@@ -2,6 +2,12 @@
 
 All notable changes to docker-updater are documented here.
 
+## [2.7.5] — 2026-12-30
+
+### Changed
+- On a phone, a compact row's "Update Available" label is now a **What's new?** button that opens the changelog, which compact rows had no room for. A deferred row's label opens it too.
+- Recent Updates no longer shows a failed update once a later update of that container has succeeded, so it does not look like a second successful one.
+
 ## [2.7.4] — 2026-12-27
 
 ### Changed
