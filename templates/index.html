@@ -221,6 +221,9 @@
   .layers-chip { color:var(--muted); margin-left:-2px; }
 
   .badge-status { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; padding:1px 8px; border-radius:4px; }
+  /* A compact phone row has no room for the "What's new?" link, so its status badge becomes the button. */
+  .badge-news { display:none; font-family:inherit; line-height:inherit; cursor:pointer; }
+  .badge-news svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
   .badge-update   { background:color-mix(in srgb, var(--orange) 15%, transparent); color:var(--orange); border:1px solid color-mix(in srgb, var(--orange) 30%, transparent); }
   .badge-ok       { background:color-mix(in srgb, var(--green) 12%, transparent);  color:var(--green);  border:1px solid color-mix(in srgb, var(--green) 25%, transparent); }
   .badge-deferred { background:color-mix(in srgb, var(--blue) 12%, transparent); color:var(--blue);   border:1px solid color-mix(in srgb, var(--blue) 25%, transparent); }
@@ -362,6 +365,8 @@
     .header-row h1 + .phone-version { flex-basis:auto; }
     .header-row::after { content:""; order:1; flex-basis:100%; margin-top:-8px; }
     .container-list.compact .card-meta .btn-link { display:none; }
+    .container-list.compact .has-news { display:none; }
+    .container-list.compact .badge-news { display:inline-flex; min-height:28px; }
     main { padding:0 12px 24px; }
     header, main { scrollbar-gutter:auto; }
     /* All five filters on one line; longer languages wrap rather than hide one off screen. */
@@ -2243,9 +2248,18 @@
     const statusClass = isUpdating ? 'updating' : `status-${c.status}`;
     const selKey      = `${c.host_id}:${c.name}`;
     const isSelected  = selectedNames.has(selKey);
-    const badge = isUpdating
+    let badge = isUpdating
       ? `<span class="badge-status badge-updating"><span class="spinner"></span> ${t('badge.updating')}</span>`
       : (statusMap[c.status] || '');
+    if (!isUpdating && c.has_changelog && (c.status === 'update' || c.status === 'deferred')) {
+      // An update row already has its Update button, so the badge can ask the question
+      // itself; it is shorter than "Update Available" and the row stays the same height.
+      const label = c.status === 'update' ? t('btn.whats_new')
+        : t('badge.deferred', {until: c.defer_until})
+          + ' <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.500M12 7.600v.1"/></svg>';
+      badge = badge.replace('badge-status ', 'badge-status has-news ')
+        + `<button type="button" class="badge-status badge-${c.status} badge-news" title="${t('btn.whats_new')}" onclick="openChangelog('${esc(c.name)}','${esc(c.host_id)}')">${label}</button>`;
+    }
     const reasonKey = ['no_registry_digest', 'pinned_digest', 'not_found', 'rate_limited',
       'lookup_failed', 'no_local_image', 'rolled_back'].includes(c.unchecked_reason)
       ? `card.${c.unchecked_reason}` : null;
