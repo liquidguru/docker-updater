@@ -653,7 +653,7 @@ from="<docker-updater host IP>",restrict,command="/bin/cat /var/services/homes/<
 
 ### 设置 Windows 电脑（只读）
 
-Windows 电脑和群晖一样**只检查，从不修改**：该页会列出 Windows 更新中待安装的更新，以及是否有待处理的重启，你仍然在 Windows 更新中照常安装。这里没有更新或重启按钮，服务器也会拒绝这些请求。已在 Windows 11 上测试。电脑上需要有 OpenSSH 服务器，并由管理员来设置；脚本只使用 Windows 自带的 Windows PowerShell 5.1。
+Windows 电脑和群晖一样**只检查，从不修改**：该页会列出 Windows 更新中待安装的更新（包括驱动程序和可选更新，例如预览版累积更新；可选驱动程序和 Defender 定义不列出），以及是否有待处理的重启，你仍然在 Windows 更新中照常安装。这里没有更新或重启按钮，服务器也会拒绝这些请求。已在 Windows 11 上测试。电脑上需要有 OpenSSH 服务器，并由管理员来设置；脚本只使用 Windows 自带的 Windows PowerShell 5.1。
 
 本仓库（`contrib/` 目录下）有两个小脚本。`dock-winstatus.ps1` 以 SYSTEM 身份按计划运行，向 Windows 更新询问有哪些更新在等待（只是搜索，别无其他），并写入一个文件。`dock-winstatus-ssh.ps1` 是 docker-updater 的 SSH 密钥唯一能运行的东西：它会打印该文件；在刷新时，它会先启动计划任务，让你得到最新的结果。
 
@@ -702,13 +702,23 @@ from="<docker-updater host IP>",restrict,command="powershell.exe -NoProfile -Exe
 
 卡片显示的内容：
 
-- 每个待安装的软件更新，带有标题和 KB 编号、**安全**标记和**可能需要重启**提示。当 Windows 有待处理的重启时会出现**需要重启**横幅（没有按钮），每一行都会写明“请在 Windows 更新中安装”。
+- 每个待安装的更新（软件或驱动程序），带有标题和 KB 编号（如有）、**安全**标记和**可能需要重启**提示。当 Windows 有待处理的重启时会出现**需要重启**横幅（没有按钮），每一行都会写明“请在 Windows 更新中安装”。等待重启的驱动程序会列出，但 Windows 没有为它设置脚本能读取的重启标志，因此横幅可能不会出现。
 - **Microsoft Defender 病毒定义更新**（“Security Intelligence Update …”）不会列出。它们一天到达多次并会自行安装，列出来只会增加干扰；如需列出，请在任务参数中加上 `-IncludeDefinitions`。驱动程序也不会列出。
 - **检查系统**会在电脑上运行计划任务并等待它完成，所以结果是最新的——每台电脑通常需要 20 到 60 秒。关机或睡眠中的电脑会显示为离线，文件超过 12 小时未更新时，卡片会给出警告。
 - Windows 设置 → Windows 更新有它自己的“上次检查”时间。它只有在从设置中启动扫描时才会更新，而通过 Windows 更新接口进行搜索（本脚本就是这样做的）不会改变它，所以刚检查完它也可能显示几个小时前。请以卡片上的“已检查 …”时间来判断新鲜度。
 - 已知有些精简工具会在开机时卸载 OpenSSH 服务器组件。如果某台电脑突然显示离线，而 `Get-Service sshd` 提示服务不存在，请先查找这类开机任务，不要先怪罪 Windows 更新。
 
 [↑ 返回目录](#目录)
+
+### 更新 Windows 脚本
+
+脚本在电脑上，所以更新 docker-updater 并不会更新它们。当 [CHANGELOG](CHANGELOG.md) 说明脚本有改动时，下载新的 `contrib/dock-winstatus.ps1`（如果 `dock-winstatus-ssh.ps1` 也有改动，一并下载），然后在该文件夹中以管理员身份运行 PowerShell：
+
+```powershell
+Copy-Item dock-winstatus.ps1 'C:\Program Files\dock-winstatus\' -Force
+```
+
+再按**检查系统**。计划任务、密钥和文件夹权限保持不变。
 
 ### Windows 密钥能做什么
 

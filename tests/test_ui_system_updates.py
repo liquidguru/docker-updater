@@ -286,6 +286,8 @@ class SystemUpdatesUiTests(unittest.TestCase):
         self.assertIn("Setting up tzdata", html)
         self.assertIn("✔ finished", html)
         self.assertIn("sys-log", html)
+        # Above the package list, so a long list does not push the output out of sight.
+        self.assertLess(html.index("sys-log"), html.index("status-update"))
         for btn in re.findall(r"<button[^>]*>", html):
             if "sysUpdate" in btn or "sysUpdateAll" in btn:
                 self.assertIn("disabled", btn)

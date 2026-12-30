@@ -652,7 +652,7 @@ What the card shows:
 
 ### Setting up a Windows PC (read-only)
 
-A Windows PC is **checked, never changed**, like a Synology: the tab lists the updates Windows Update has waiting and whether a restart is pending, and you install them in Windows Update as usual. There is no Update or Reboot button, and the server refuses those requests too. Tested on Windows 11. It needs OpenSSH Server on the PC and an administrator to set it up; the scripts use only the Windows PowerShell 5.1 that comes with Windows.
+A Windows PC is **checked, never changed**, like a Synology: the tab lists the updates Windows Update has waiting (drivers and optional updates such as preview cumulative updates included; optional drivers and Defender definitions left out) and whether a restart is pending, and you install them in Windows Update as usual. There is no Update or Reboot button, and the server refuses those requests too. Tested on Windows 11. It needs OpenSSH Server on the PC and an administrator to set it up; the scripts use only the Windows PowerShell 5.1 that comes with Windows.
 
 Two small scripts in this repository (under `contrib/`) do the work. `dock-winstatus.ps1` runs on a schedule as SYSTEM, asks Windows Update what is waiting (a search, nothing more) and writes one file. `dock-winstatus-ssh.ps1` is the only thing docker-updater's SSH key may run: it prints that file, and on a refresh it starts the scheduled task first, so you get a fresh answer.
 
@@ -701,13 +701,23 @@ Keep the administrators file readable by SYSTEM and Administrators only (`icacls
 
 What the card shows:
 
-- Each pending software update with its title and KB number, a **Security** badge and a **May need reboot** hint. A **Reboot required** banner appears when Windows has a restart waiting, without a button, and each row says "Update in Windows Update".
+- Each pending update (software or driver) with its title and KB number where it has one, a **Security** badge and a **May need reboot** hint. A **Reboot required** banner appears when Windows has a restart waiting, without a button, and each row says "Update in Windows Update". A driver waiting for a restart is listed, but Windows sets no restart flag the script can read for it, so the banner may not appear.
 - **Microsoft Defender definition updates** ("Security Intelligence Update …") are left out. They arrive several times a day and install themselves, so listing them would only be noise; add `-IncludeDefinitions` to the task's arguments to list them. Drivers are not listed either.
 - **Check System** runs the scheduled task on the PC and waits for it, so the answer is fresh — usually 20 to 60 seconds per PC. A PC that is off or asleep shows as offline, and the card warns when its file is more than 12 hours old.
 - Windows Settings → Windows Update has its own "last checked" time. It only moves when a scan is started from Settings, not when something searches through the Windows Update interface, as this script does, so it can read hours old right after a check. Judge freshness by the card's "Checked …" time instead.
 - Debloat tools have been known to uninstall the OpenSSH Server capability at boot. If a PC suddenly shows offline and `Get-Service sshd` says the service does not exist, look for such a boot task before blaming Windows Update.
 
 [↑ Back to contents](#contents)
+
+### Updating the Windows scripts
+
+The scripts live on the PC, so updating docker-updater does not update them. When the [CHANGELOG](CHANGELOG.md) says they changed, download the new `contrib/dock-winstatus.ps1` (and `dock-winstatus-ssh.ps1` if it changed too) and, from an administrator PowerShell in that folder:
+
+```powershell
+Copy-Item dock-winstatus.ps1 'C:\Program Files\dock-winstatus\' -Force
+```
+
+Then press **Check System**. The scheduled task, the key and the folder permissions stay as they are.
 
 ### What the Windows key allows
 

@@ -204,7 +204,7 @@
   .sys-banner.bad  { border-color:color-mix(in srgb, var(--red) 40%, transparent); background:color-mix(in srgb, var(--red) 9%, transparent); }
   .sys-log-head { display:flex; align-items:center; justify-content:space-between; margin-top:10px; }
   .sys-log-head + .sys-log { margin-top:4px; }
-  .sys-log { scrollbar-color:var(--border) transparent; margin-top:10px; max-height:260px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface); font-family:'Cascadia Code','Fira Code',Consolas,monospace; font-size:12px; line-height:1.5; padding:10px 12px; white-space:pre-wrap; word-break:break-all; }
+  .sys-log { scrollbar-color:var(--border) transparent; margin:10px 0; max-height:260px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface); font-family:'Cascadia Code','Fira Code',Consolas,monospace; font-size:12px; line-height:1.5; padding:10px 12px; white-space:pre-wrap; word-break:break-all; }
   .host-chip a { color:var(--fg); text-decoration:underline; opacity:.85; }
   .host-chip a:hover { opacity:1; }
   .sys-form { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px; }
@@ -933,9 +933,9 @@
           ${folded ? '' : `<span class="sys-sub">${osLine}</span>`}<span class="sys-sub">${checked}</span>${busy}
         </div>
         <div style="flex:1"></div>${all}</div>
-      ${folded ? '' : `${unattended ? `<div class="sys-sub" style="margin-bottom:8px">${unattended}</div>` : ''}
+      ${folded ? '' : `${log}${unattended ? `<div class="sys-sub" style="margin-bottom:8px">${unattended}</div>` : ''}
       ${rebootLine}
-      ${banners.join('')}${rows}${log}`}
+      ${banners.join('')}${rows}`}
     </div>`;
   }
 

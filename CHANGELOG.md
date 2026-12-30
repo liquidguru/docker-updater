@@ -2,9 +2,10 @@
 
 All notable changes to docker-updater are documented here.
 
-## [Unreleased]
+## [2.7.6] — 2026-12-30
 
 ### Changed
+- On the System tab, an update's output now appears at the top of the machine's card, so a long package list no longer hides it.
 - Compact rows on a phone are one line each: the Local and project chips are left off there (another machine's name still shows), and a long container name is cut short.
 
 ### Fixed
