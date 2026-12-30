@@ -4,6 +4,9 @@ All notable changes to docker-updater are documented here.
 
 ## [Unreleased]
 
+### Changed
+- Compact rows on a phone are one line each: the Local and project chips are left off there (another machine's name still shows), and a long container name is cut short.
+
 ### Fixed
 - **Windows machines no longer miss updates.** Driver updates and optional cumulative updates now appear in the System tab; before, a machine could show as up to date while Windows Settings offered one. Optional drivers are still left out. **Copy `contrib/dock-winstatus.ps1` to your Windows machines again** to get this.
 

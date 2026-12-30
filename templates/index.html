@@ -387,6 +387,15 @@
     .container-list.compact > .container-card { grid-template-columns:1fr auto; }
     .container-list.compact > .container-card.has-cb { grid-template-columns:auto 1fr auto; }
     .container-list.compact .card-actions { grid-column:auto; justify-content:flex-end; }
+    /* One line a row, so every row is the same height: only another machine's name earns a chip,
+       and a long container name is cut short rather than wrapped. */
+    .container-list.compact > .container-card { grid-template-columns:minmax(0,1fr) auto; }
+    .container-list.compact > .container-card.has-cb { grid-template-columns:auto minmax(0,1fr) auto; }
+    .container-list.compact > .container-card:not(.updating) .card-info { flex-wrap:nowrap; }
+    .container-list.compact .card-info { min-width:0; }
+    .container-list.compact .card-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .container-list.compact .card-meta { flex-wrap:nowrap; }
+    .container-list.compact .compose-chip, .container-list.compact .host-local { display:none; }
     .container-list.compact .card-actions .btn-ghost,
     .container-list.compact .card-actions .btn-secondary,
     .container-list.compact .card-actions .badge-rollback { display:none; }
@@ -2288,7 +2297,7 @@
 
     // Host chip — only show when multi-host
     const hostChip = multiHost
-      ? `<span class="host-chip">${esc(c.host_id === 'local' ? t('hosts.local') : c.host_name)}</span>`
+      ? `<span class="host-chip${c.host_id === 'local' ? ' host-local' : ''}">${esc(c.host_id === 'local' ? t('hosts.local') : c.host_name)}</span>`
       : '';
     const composeChip = c.compose_project
       ? `<span class="compose-chip" title="${t('card.compose_title')}">⬡ ${esc(c.compose_project)}</span>`
