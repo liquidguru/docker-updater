@@ -2,6 +2,11 @@
 
 All notable changes to docker-updater are documented here.
 
+## [Unreleased]
+
+### Fixed
+- **Windows machines no longer miss updates.** Driver updates and optional cumulative updates now appear in the System tab; before, a machine could show as up to date while Windows Settings offered one. Optional drivers are still left out. **Copy `contrib/dock-winstatus.ps1` to your Windows machines again** to get this.
+
 ## [2.7.5] — 2026-12-30
 
 ### Changed

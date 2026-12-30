@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Run it on a schedule (Task Scheduler, as SYSTEM). It ASKS Windows Update, read-only, which updates
-    are waiting, checks whether a reboot is pending, and writes the answers to ONE small JSON file that
+    are waiting (drivers and optional updates included), checks whether a reboot is pending, and writes the answers to ONE small JSON file that
     Docker Updater reads over an SSH key locked to printing that file.
 
     It only SEARCHES. It never downloads, installs, hides, uninstalls or restarts anything, and uses no
@@ -45,7 +45,16 @@ function Get-RebootReasons {
 function Get-PendingUpdates {
     param([bool]$Definitions)
     $session = New-Object -ComObject Microsoft.Update.Session
-    $result = $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+    # Two sets, because a plain search only returns what Windows installs by itself: that leaves out
+    # optional cumulative updates, which Settings offers. Drivers count in the first set; optional
+    # drivers are left out, as they can sit unwanted for years.
+    $criteria = "(IsInstalled=0 and IsHidden=0 and DeploymentAction='Installation') or " +
+                "(IsInstalled=0 and IsHidden=0 and Type='Software' and DeploymentAction='OptionalInstallation')"
+    $result = $session.CreateUpdateSearcher().Search($criteria)
+    # 2 = succeeded. A half-finished search must not be reported as "up to date".
+    if ($result.ResultCode -ne 2 -and $result.Updates.Count -eq 0) {
+        throw "the Windows Update search did not finish (result code $($result.ResultCode))"
+    }
     $list = @()
     foreach ($u in $result.Updates) {
         $cats = @($u.Categories | ForEach-Object { $_.Name })

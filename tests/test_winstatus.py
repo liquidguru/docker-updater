@@ -39,6 +39,14 @@ class ScriptTests(unittest.TestCase):
                           "Hide-WindowsUpdate", "Uninstall", "Set-ItemProperty", "Remove-Item", "Set-Service"):
             self.assertNotIn(forbidden, src, forbidden)
 
+    def test_drivers_and_optional_updates_are_searched_for(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        regular = "(IsInstalled=0 and IsHidden=0 and DeploymentAction='Installation')"
+        optional = "(IsInstalled=0 and IsHidden=0 and Type='Software' and DeploymentAction='OptionalInstallation')"
+        self.assertIn(regular, src)         # no Type: drivers are included
+        self.assertIn(optional, src)
+        self.assertIn("ResultCode", src)
+
     def test_defender_definitions_are_left_out_unless_asked_for(self):
         src = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Definition Updates", src)
